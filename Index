@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Stock Check Scanner</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      margin: 0;
+      padding: 14px;
+      background: #f3f4f6;
+      color: #111827;
+    }
+    .card {
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 12px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: #4b5563;
+    }
+    input, select, button {
+      width: 100%;
+      padding: 12px;
+      border-radius: 8px;
+      font-size: 16px;
+      margin-bottom: 10px;
+    }
+    input, select {
+      border: 1px solid #d1d5db;
+      background: #fff;
+      color: #111827;
+    }
+    input:focus, select:focus {
+      outline: 2px solid #2563eb;
+      border-color: #2563eb;
+    }
+    button {
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+      background: #2563eb;
+      color: #ffffff;
+      transition: opacity 0.15s;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    button.secondary {
+      background: #e5e7eb;
+      color: #111827;
+    }
+    button.danger {
+      background: #dc2626;
+      color: #ffffff;
+    }
+    #reader {
+      width: 100%;
+      border-radius: 8px;
+      overflow: hidden;
+      margin-bottom: 10px;
+      background: #000;
+      min-height: 40px;
+    }
+    .hidden { display: none !important; }
+    .status {
+      padding: 11px 12px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 14px;
+      margin-bottom: 12px;
+      text-align: center;
+    }
+    .status.ok { background: #dcfce7; color: #166534; }
+    .status.warn { background: #fef3c7; color: #92400e; }
+    .status.err { background: #fee2e2; color: #991b1b; }
+    .item-title {
+      font-size: 20px;
+      font-weight: 700;
+      margin: 4px 0 2px;
+      color: #111827;
+    }
+    .item-code {
+      font-size: 13px;
+      color: #6b7280;
+      margin-bottom: 14px;
+    }
+    .attempt-badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #eff6ff;
+      color: #1d4ed8;
+      margin-bottom: 10px;
+    }
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 999;
+    }
+    .modal {
+      background: #ffffff;
+      border-radius: 14px;
+      padding: 20px;
+      max-width: 340px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+    }
+    .modal h3 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      color: #111827;
+    }
+    .modal p {
+      margin: 0 0 16px;
+      font-size: 14px;
+      color: #4b5563;
+      line-height: 1.4;
+    }
+    .divider {
+      text-align: center;
+      font-size: 12px;
+      color: #9ca3af;
+      margin: 6px 0 10px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Staff & Branch Setup -->
+  <div class="card">
+    <label for="branch">Branch</label>
+    <select id="branch"></select>
+
+    <label for="empName">Your Name</label>
+    <input id="empName" type="text" placeholder="Type your name..." autocomplete="name" />
+  </div>
+
+  <!-- Live Status Banner -->
+  <div id="statusBox" class="status hidden"></div>
+
+  <!-- Step 1: Camera & Barcode Input -->
+  <div id="scanSection" class="card">
+    <div id="reader"></div>
+    <button id="startScanBtn" type="button">Start Camera Scanner</button>
+    <button id="stopScanBtn" type="button" class="secondary hidden">Stop Camera</button>
+
+    <div class="divider">— or enter manually —</div>
+
+    <input id="manualBarcode" type="text" placeholder="Type barcode or SKU code..." />
+    <button id="manualLookupBtn" type="button" class="secondary">Look Up Item</button>
+  </div>
+
+  <!-- Step 2: Enter Count -->
+  <div id="countSection" class="card hidden">
+    <div class="attempt-badge" id="attemptBadge">Attempt #1</div>
+    <div style="font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.04em;">Scanned Item</div>
+    <div id="itemName" class="item-title"></div>
+    <div id="itemCode" class="item-code"></div>
+
+    <label for="qtyInput">Counted Quantity</label>
+    <input id="qtyInput" type="number" inputmode="decimal" step="any" min="0" placeholder="Enter physical count..." />
+
+    <button id="submitQtyBtn" type="button">Submit Count</button>
+    <button id="cancelItemBtn" type="button" class="secondary">Cancel / Scan Another</button>
+  </div>
+
+  <!-- Blind Recount Pop-up -->
+  <div id="recountModal" class="modal-bg hidden">
+    <div class="modal">
+      <h3>Count Mismatch</h3>
+      <p>Your count is over or under the system stock. Do you want to recount?</p>
+      <button id="recountYesBtn" type="button">Yes, Recount</button>
+      <button id="recountNoBtn" type="button" class="danger">No, Confirm My Count</button>
+    </div>
+  </div>
+
+  <script>
+    // =====================================================
+    // 1. PASTE YOUR APPS SCRIPT /exec URL BELOW
+    // =====================================================
+    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw9CwRhLGvGlw96Tw_T2rOLMKTjehALOpChZdUaYkmhdHPvVS-mlKylJL0dMuV2GcX2/exec';
+    const BRANCHES = [
+      { name: 'MS store', outletId: null }
+      // Add more branches later once you have their numeric outletId:
+      // { name: 'Branch 2', outletId: 12345 }
+    ];
+    // =====================================================
+
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+    }
+
+    const telegramUserId =
+      tg && tg.initDataUnsafe && tg.initDataUnsafe.user
+        ? String(tg.initDataUnsafe.user.id)
+        : 'GroupUser';
+
+    const branchEl = document.getElementById('branch');
+    const empNameEl = document.getElementById('empName');
+    const statusBox = document.getElementById('statusBox');
+    const scanSection = document.getElementById('scanSection');
+    const countSection = document.getElementById('countSection');
+    const recountModal = document.getElementById('recountModal');
+    const startScanBtn = document.getElementById('startScanBtn');
+    const stopScanBtn = document.getElementById('stopScanBtn');
+    const manualBarcodeEl = document.getElementById('manualBarcode');
+    const manualLookupBtn = document.getElementById('manualLookupBtn');
+    const itemNameEl = document.getElementById('itemName');
+    const itemCodeEl = document.getElementById('itemCode');
+    const attemptBadgeEl = document.getElementById('attemptBadge');
+    const qtyInputEl = document.getElementById('qtyInput');
+    const submitQtyBtn = document.getElementById('submitQtyBtn');
+    const cancelItemBtn = document.getElementById('cancelItemBtn');
+    const recountYesBtn = document.getElementById('recountYesBtn');
+    const recountNoBtn = document.getElementById('recountNoBtn');
+
+    BRANCHES.forEach((b) => {
+      const opt = document.createElement('option');
+      opt.value = b.outletId === null ? '' : String(b.outletId);
+      opt.textContent = b.name;
+      branchEl.appendChild(opt);
+    });
+
+    empNameEl.value = localStorage.getItem('stock_empName') || '';
+    const savedBranch = localStorage.getItem('stock_branchId');
+    if (savedBranch !== null) branchEl.value = savedBranch;
+
+    empNameEl.addEventListener('input', () => {
+      localStorage.setItem('stock_empName', empNameEl.value);
+    });
+    branchEl.addEventListener('change', () => {
+      localStorage.setItem('stock_branchId', branchEl.value);
+    });
+
+    let scanner = null;
+    let currentItem = null;
+    let attemptNumber = 1;
+    let isBusy = false;
+
+    function showStatus(msg, type) {
+      statusBox.textContent = msg;
+      statusBox.className = 'status ' + type;
+    }
+
+    function hideStatus() {
+      statusBox.classList.add('hidden');
+    }
+
+    function setBusy(busy) {
+      isBusy = busy;
+      submitQtyBtn.disabled = busy;
+      recountNoBtn.disabled = busy;
+      manualLookupBtn.disabled = busy;
+    }
+
+    async function callBackend(payload) {
+      const res = await fetch(APPS_SCRIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+      if (!res.ok) {
+        throw new Error('Server error (' + res.status + ')');
+      }
+      return res.json();
+    }
+
+    async function startCamera() {
+      if (!empNameEl.value.trim()) {
+        showStatus('Please type your name first.', 'err');
+        empNameEl.focus();
+        return;
+      }
+      hideStatus();
+
+      if (!scanner) {
+        scanner = new Html5Qrcode('reader');
+      }
+      if (scanner.isScanning) return;
+
+      startScanBtn.classList.add('hidden');
+      stopScanBtn.classList.remove('hidden');
+
+      try {
+        await scanner.start(
+          { facingMode: 'environment' },
+          {
+            fps: 10,
+            qrbox: { width: 250, height: 140 },
+            aspectRatio: 1.5
+          },
+          onBarcodeScanned
+        );
+      } catch (err) {
+        showStatus('Camera error: ' + err, 'err');
+        startScanBtn.classList.remove('hidden');
+        stopScanBtn.classList.add('hidden');
+      }
+    }
+
+    async function stopCamera() {
+      if (scanner && scanner.isScanning) {
+        try {
+          await scanner.stop();
+        } catch (_) {}
+      }
+      startScanBtn.classList.remove('hidden');
+      stopScanBtn.classList.add('hidden');
+    }
+
+    async function onBarcodeScanned(decodedText) {
+      if (isBusy) return;
+      await stopCamera();
+      lookupBarcode(decodedText);
+    }
+
+    async function lookupBarcode(barcode) {
+      const cleanCode = String(barcode || '').trim();
+      if (!cleanCode) return;
+
+      if (!empNameEl.value.trim()) {
+        showStatus('Please type your name first.', 'err');
+        empNameEl.focus();
+        return;
+      }
+
+      setBusy(true);
+      showStatus('Looking up ' + cleanCode + '...', 'warn');
+
+      try {
+        const res = await callBackend({
+          action: 'lookup',
+          barcode: cleanCode,
+          outletId: branchEl.value ? Number(branchEl.value) : null
+        });
+
+        if (!res.ok) {
+          showStatus(res.error || 'Item not found.', 'err');
+          setBusy(false);
+          return;
+        }
+
+        hideStatus();
+        currentItem = res;
+        attemptNumber = 1;
+        attemptBadgeEl.textContent = 'Attempt #1';
+        itemNameEl.textContent = res.productName;
+        itemCodeEl.textContent = 'Code / Barcode: ' + res.barcode;
+        qtyInputEl.value = '';
+        manualBarcodeEl.value = '';
+
+        scanSection.classList.add('hidden');
+        countSection.classList.remove('hidden');
+        qtyInputEl.focus();
+      } catch (err) {
+        showStatus('Connection failed: ' + err.message, 'err');
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    async function submitCount(forceConfirm) {
+      if (isBusy || !currentItem) return;
+
+      const rawQty = qtyInputEl.value.trim();
+      if (rawQty === '' || isNaN(Number(rawQty))) {
+        showStatus('Please enter a valid quantity.', 'err');
+        qtyInputEl.focus();
+        return;
+      }
+
+      const branchName = branchEl.options[branchEl.selectedIndex].text;
+      setBusy(true);
+      showStatus(forceConfirm ? 'Saving confirmed variance...' : 'Checking stock...', 'warn');
+
+      try {
+        const res = await callBackend({
+          action: 'submit',
+          employeeName: empNameEl.value.trim(),
+          branchName: branchName,
+          outletId: branchEl.value ? Number(branchEl.value) : null,
+          telegramUserId: telegramUserId,
+          barcode: currentItem.barcode,
+          countedQty: Number(rawQty),
+          attemptNumber: attemptNumber,
+          forceConfirm: forceConfirm
+        });
+
+        if (!res.ok) {
+          showStatus(res.error || 'Error saving count.', 'err');
+          setBusy(false);
+          return;
+        }
+
+        if (res.status === 'mismatch') {
+          hideStatus();
+          recountModal.classList.remove('hidden');
+          setBusy(false);
+          return;
+        }
+
+        const finishedName = currentItem.productName;
+        currentItem = null;
+        recountModal.classList.add('hidden');
+        countSection.classList.add('hidden');
+        scanSection.classList.remove('hidden');
+
+        if (res.status === 'matched') {
+          showStatus('Saved: ' + finishedName + ' (Exact match)', 'ok');
+        } else {
+          showStatus('Variance logged & manager notified: ' + finishedName, 'warn');
+        }
+
+        setBusy(false);
+        startCamera();
+      } catch (err) {
+        showStatus('Connection failed: ' + err.message, 'err');
+        setBusy(false);
+      }
+    }
+
+    startScanBtn.addEventListener('click', startCamera);
+    stopScanBtn.addEventListener('click', stopCamera);
+
+    manualLookupBtn.addEventListener('click', () => {
+      lookupBarcode(manualBarcodeEl.value);
+    });
+    manualBarcodeEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') lookupBarcode(manualBarcodeEl.value);
+    });
+
+    submitQtyBtn.addEventListener('click', () => submitCount(false));
+    qtyInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitCount(false);
+    });
+
+    cancelItemBtn.addEventListener('click', () => {
+      currentItem = null;
+      recountModal.classList.add('hidden');
+      countSection.classList.add('hidden');
+      scanSection.classList.remove('hidden');
+      hideStatus();
+      startCamera();
+    });
+
+    recountYesBtn.addEventListener('click', () => {
+      attemptNumber += 1;
+      attemptBadgeEl.textContent = 'Attempt #' + attemptNumber + ' (Recount)';
+      recountModal.classList.add('hidden');
+      qtyInputEl.value = '';
+      qtyInputEl.focus();
+    });
+
+    recountNoBtn.addEventListener('click', () => submitCount(true));
+  </script>
+</body>
+</html>
