@@ -758,6 +758,9 @@
     }
 
     async function callBackend(payload) {
+      if (!APPS_SCRIPT_URL.startsWith('https://')) {
+        throw new Error('Missing APPS_SCRIPT_URL');
+      }
       const res = await fetch(APPS_SCRIPT_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
