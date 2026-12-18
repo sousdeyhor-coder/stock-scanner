@@ -71,7 +71,9 @@
       overflow: hidden;
       margin-bottom: 10px;
       background: #000;
-      min-height: 40px;
+    }
+    #reader:empty {
+      display: none;
     }
     .hidden { display: none !important; }
     .status {
@@ -196,9 +198,9 @@
 
   <script>
     // =====================================================
-    // 1. PASTE YOUR APPS SCRIPT /exec URL BELOW
+    // 1. PASTE YOUR EXISTING APPS SCRIPT /exec URL BELOW
     // =====================================================
-    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw9CwRhLGvGlw96Tw_T2rOLMKTjehALOpChZdUaYkmhdHPvVS-mlKylJL0dMuV2GcX2/exec';
+    const APPS_SCRIPT_URL = 'PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE';
     const BRANCHES = [
       { name: 'MS store', outletId: null }
       // Add more branches later once you have their numeric outletId:
@@ -271,6 +273,7 @@
     function setBusy(busy) {
       isBusy = busy;
       submitQtyBtn.disabled = busy;
+      recountYesBtn.disabled = busy;
       recountNoBtn.disabled = busy;
       manualLookupBtn.disabled = busy;
     }
@@ -385,8 +388,9 @@
       if (isBusy || !currentItem) return;
 
       const rawQty = qtyInputEl.value.trim();
-      if (rawQty === '' || isNaN(Number(rawQty))) {
-        showStatus('Please enter a valid quantity.', 'err');
+      if (rawQty === '' || isNaN(Number(rawQty)) || Number(rawQty) < 0) {
+        recountModal.classList.add('hidden');
+        showStatus('Please enter a valid quantity (0 or more).', 'err');
         qtyInputEl.focus();
         return;
       }
@@ -409,15 +413,14 @@
         });
 
         if (!res.ok) {
+          recountModal.classList.add('hidden');
           showStatus(res.error || 'Error saving count.', 'err');
-          setBusy(false);
           return;
         }
 
         if (res.status === 'mismatch') {
           hideStatus();
           recountModal.classList.remove('hidden');
-          setBusy(false);
           return;
         }
 
@@ -432,11 +435,10 @@
         } else {
           showStatus('Variance logged & manager notified: ' + finishedName, 'warn');
         }
-
-        setBusy(false);
-        startCamera();
       } catch (err) {
+        recountModal.classList.add('hidden');
         showStatus('Connection failed: ' + err.message, 'err');
+      } finally {
         setBusy(false);
       }
     }
@@ -462,7 +464,6 @@
       countSection.classList.add('hidden');
       scanSection.classList.remove('hidden');
       hideStatus();
-      startCamera();
     });
 
     recountYesBtn.addEventListener('click', () => {
