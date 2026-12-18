@@ -200,7 +200,7 @@
     // =====================================================
     // 1. PASTE YOUR EXISTING APPS SCRIPT /exec URL BELOW
     // =====================================================
-    const APPS_SCRIPT_URL = 'PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE';
+    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw9CwRhLGvGlw96Tw_T2rOLMKTjehALOpChZdUaYkmhdHPvVS-mlKylJL0dMuV2GcX2/exec';
     const BRANCHES = [
       { name: 'MS store', outletId: null }
       // Add more branches later once you have their numeric outletId:
@@ -284,10 +284,21 @@
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(payload)
       });
-      if (!res.ok) {
-        throw new Error('Server error (' + res.status + ')');
+      const responseText = await res.text();
+      let data;
+      try {
+        data = JSON.parse(responseText);
+      } catch (_) {
+        const snippet = responseText.replace(/\s+/g, ' ').trim().slice(0, 160);
+        throw new Error(
+          'Invalid server response (HTTP ' + res.status + '): ' +
+          (snippet || 'empty response')
+        );
       }
-      return res.json();
+      if (!res.ok) {
+        throw new Error('Server error (HTTP ' + res.status + ')');
+      }
+      return data;
     }
 
     async function startCamera() {
