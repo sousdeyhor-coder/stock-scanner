@@ -7,212 +7,502 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <style>
+    :root {
+      color-scheme: light dark;
+      --app-bg: var(--tg-theme-bg-color, #f4f6f9);
+      --app-surface: var(--tg-theme-secondary-bg-color, #ffffff);
+      --app-text: var(--tg-theme-text-color, #0f172a);
+      --app-hint: var(--tg-theme-hint-color, #64748b);
+      --app-button: var(--tg-theme-button-color, #2563eb);
+      --app-button-text: var(--tg-theme-button-text-color, #ffffff);
+      --app-border: rgba(148, 163, 184, 0.22);
+      --app-shadow: 0 8px 24px rgba(15, 23, 42, 0.055);
+    }
+
     * { box-sizing: border-box; }
+
+    html {
+      min-height: 100%;
+      background: var(--app-bg);
+    }
+
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       margin: 0;
-      padding: 14px;
-      background: #f3f4f6;
-      color: #111827;
+      min-height: 100vh;
+      min-height: 100dvh;
+      padding:
+        calc(12px + env(safe-area-inset-top, 0px))
+        16px
+        calc(16px + env(safe-area-inset-bottom, 0px));
+      background: var(--app-bg);
+      color: var(--app-text);
+      -webkit-font-smoothing: antialiased;
     }
+
+    .app-shell {
+      width: 100%;
+      max-width: 480px;
+      margin: 0 auto;
+    }
+
+    .app-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 0 2px 16px;
+    }
+
+    .brand-mark {
+      display: grid;
+      width: 44px;
+      height: 44px;
+      flex: 0 0 44px;
+      place-items: center;
+      color: var(--app-button-text);
+      border-radius: 14px;
+      background: var(--app-button);
+      box-shadow: 0 6px 14px rgba(37, 99, 235, 0.2);
+    }
+
+    .brand-mark svg {
+      width: 25px;
+      height: 25px;
+    }
+
+    .brand-copy {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .brand-title {
+      margin: 0;
+      color: var(--app-text);
+      font-size: 19px;
+      font-weight: 750;
+      letter-spacing: -0.035em;
+      line-height: 1.15;
+    }
+
+    .brand-subtitle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      margin-top: 5px;
+      color: var(--app-hint);
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: 0.055em;
+      text-transform: uppercase;
+    }
+
+    .section-eyebrow {
+      margin-bottom: 5px;
+      color: var(--app-hint);
+      font-size: 10px;
+      font-weight: 750;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+    }
+
     .card {
-      background: #ffffff;
-      border-radius: 12px;
-      padding: 16px;
       margin-bottom: 12px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+      padding: 16px;
+      border: 1px solid var(--app-border);
+      border-radius: 16px;
+      background: var(--app-surface);
+      box-shadow: var(--app-shadow);
     }
+
+    .setup-card {
+      padding: 12px 14px 2px;
+    }
+
     label {
       display: block;
-      font-size: 13px;
-      font-weight: 600;
-      margin-bottom: 4px;
-      color: #4b5563;
+      margin: 0 0 5px;
+      color: var(--app-hint);
+      font-size: 10px;
+      font-weight: 750;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
     }
+
     input, select, button {
       width: 100%;
-      padding: 12px;
-      border-radius: 8px;
-      font-size: 16px;
+      min-height: 50px;
       margin-bottom: 10px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      font-size: 16px;
     }
+
     input, select {
-      border: 1px solid #d1d5db;
-      background: #fff;
-      color: #111827;
+      border: 1px solid var(--app-border);
+      outline: none;
+      background: var(--app-bg);
+      color: var(--app-text);
+      transition: border-color 0.16s ease, box-shadow 0.16s ease;
     }
+
+    input::placeholder { color: var(--app-hint); opacity: 0.78; }
+
     input:disabled, select:disabled {
-      background: #f3f4f6;
-      color: #6b7280;
+      opacity: 0.72;
     }
+
     input:focus, select:focus {
-      outline: 2px solid #2563eb;
-      border-color: #2563eb;
+      border-color: var(--app-button);
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
     }
+
     button {
-      border: none;
-      font-weight: 600;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      border: 1px solid transparent;
+      font-weight: 700;
+      letter-spacing: -0.01em;
       cursor: pointer;
-      background: #2563eb;
-      color: #ffffff;
-      transition: opacity 0.15s;
+      background: var(--app-button);
+      color: var(--app-button-text);
+      box-shadow: 0 5px 12px rgba(37, 99, 235, 0.14);
+      transition: transform 0.12s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+      -webkit-tap-highlight-color: transparent;
     }
+
+    button svg {
+      width: 19px;
+      height: 19px;
+      flex: 0 0 auto;
+    }
+
+    button:not(:disabled):active {
+      transform: scale(0.98);
+      box-shadow: none;
+    }
+
     button:disabled {
       opacity: 0.55;
       cursor: not-allowed;
+      box-shadow: none;
     }
+
     button.secondary {
-      background: #e5e7eb;
-      color: #111827;
+      border-color: var(--app-border);
+      background: var(--app-bg);
+      color: var(--app-text);
+      box-shadow: none;
     }
+
     button.danger {
       background: #dc2626;
       color: #ffffff;
+      box-shadow: 0 5px 12px rgba(220, 38, 38, 0.16);
     }
+
     button.success {
       background: #16a34a;
       color: #ffffff;
+      box-shadow: 0 5px 12px rgba(22, 163, 74, 0.16);
     }
+
     #reader {
       width: 100%;
-      border-radius: 8px;
-      overflow: hidden;
       margin-bottom: 10px;
+      border: 1px solid var(--app-border);
+      border-radius: 13px;
+      overflow: hidden;
       background: #000;
     }
+
     #reader:empty {
       display: none;
     }
+
     .hidden { display: none !important; }
+
     .status {
-      padding: 11px 12px;
-      border-radius: 8px;
+      margin-bottom: 12px;
+      padding: 12px 14px;
+      border: 1px solid var(--app-border);
+      border-left: 4px solid var(--app-hint);
+      border-radius: 12px;
+      background: var(--app-surface);
+      color: var(--app-text);
       font-weight: 600;
       font-size: 14px;
-      margin-bottom: 12px;
-      text-align: center;
+      line-height: 1.4;
+      animation: status-in 0.22s ease-out both;
     }
-    .status.ok { background: #dcfce7; color: #166534; }
-    .status.warn { background: #fef3c7; color: #92400e; }
-    .status.err { background: #fee2e2; color: #991b1b; }
+
+    .status.ok { border-left-color: #16a34a; background: rgba(34, 197, 94, 0.11); }
+    .status.warn { border-left-color: #d97706; background: rgba(245, 158, 11, 0.12); }
+    .status.err { border-left-color: #dc2626; background: rgba(239, 68, 68, 0.11); }
+
+    @keyframes status-in {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
     .item-title {
-      font-size: 20px;
-      font-weight: 700;
-      margin: 4px 0 2px;
-      color: #111827;
+      margin: 5px 0 8px;
+      color: var(--app-text);
+      font-size: 23px;
+      font-weight: 750;
+      letter-spacing: -0.035em;
+      line-height: 1.2;
     }
+
     .item-code {
-      font-size: 13px;
-      color: #6b7280;
-      margin-bottom: 14px;
+      display: inline-block;
+      max-width: 100%;
+      margin: 0 0 16px;
+      padding: 5px 9px;
+      overflow-wrap: anywhere;
+      border: 1px solid var(--app-border);
+      border-radius: 8px;
+      background: var(--app-bg);
+      color: var(--app-hint);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
     }
+
     .attempt-badge {
       display: inline-block;
-      font-size: 12px;
-      font-weight: 600;
-      padding: 3px 8px;
+      margin-bottom: 12px;
+      padding: 5px 10px;
       border-radius: 999px;
-      background: #eff6ff;
-      color: #1d4ed8;
-      margin-bottom: 10px;
+      background: rgba(217, 119, 6, 0.12);
+      color: #b45309;
+      font-size: 11px;
+      font-weight: 750;
+      letter-spacing: 0.035em;
     }
+
+    #qtyInput {
+      min-height: 76px;
+      margin: 4px 0 14px;
+      padding: 10px 14px;
+      border-radius: 14px;
+      background: var(--app-surface);
+      color: var(--app-text);
+      font-size: 34px;
+      font-variant-numeric: tabular-nums;
+      font-weight: 750;
+      text-align: center;
+      letter-spacing: -0.04em;
+    }
+
+    #qtyInput::placeholder {
+      font-size: 14px;
+      font-weight: 500;
+      letter-spacing: 0;
+    }
+
     .session-meta {
-      font-size: 13px;
-      color: #4b5563;
-      margin-bottom: 10px;
+      margin-bottom: 12px;
+      color: var(--app-hint);
+      font-size: 12px;
+      line-height: 1.45;
       text-align: center;
     }
+
     .stat-grid {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
       gap: 8px;
-      margin: 12px 0;
+      margin: 14px 0;
     }
+
     .stat-box {
-      background: #f9fafb;
-      border: 1px solid #e5e7eb;
-      border-radius: 8px;
-      padding: 10px 6px;
+      min-width: 0;
+      padding: 12px 6px;
+      border: 1px solid var(--app-border);
+      border-radius: 12px;
+      background: var(--app-bg);
       text-align: center;
     }
+
     .stat-val {
+      color: var(--app-text);
       font-size: 20px;
-      font-weight: 700;
-      color: #111827;
+      font-variant-numeric: tabular-nums;
+      font-weight: 750;
     }
-    .stat-val.warn-text { color: #b45309; }
-    .stat-val.ok-text { color: #15803d; }
+
+    .stat-val.warn-text { color: #d97706; }
+    .stat-val.ok-text { color: #16a34a; }
+
     .stat-lbl {
-      font-size: 11px;
-      color: #6b7280;
       margin-top: 2px;
+      color: var(--app-hint);
+      font-size: 10px;
+      font-weight: 650;
     }
+
     .summary-item {
-      border: 1px solid #e5e7eb;
+      margin-bottom: 9px;
+      padding: 12px;
+      border: 1px solid var(--app-border);
       border-left: 4px solid #dc2626;
-      border-radius: 8px;
-      padding: 10px 12px;
-      margin-bottom: 8px;
-      background: #fff;
+      border-radius: 12px;
+      background: var(--app-surface);
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.035);
     }
+
     .summary-item-name {
-      font-weight: 700;
-      font-size: 15px;
-      color: #111827;
+      color: var(--app-text);
+      font-size: 14px;
+      font-weight: 750;
+      line-height: 1.35;
     }
+
     .summary-item-code {
-      font-size: 12px;
-      color: #6b7280;
-      margin: 2px 0 6px;
+      margin: 3px 0 7px;
+      color: var(--app-hint);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      overflow-wrap: anywhere;
     }
+
     .summary-item-nums {
-      font-size: 13px;
-      color: #374151;
+      color: var(--app-hint);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.5;
     }
-    .var-pos { color: #15803d; font-weight: 700; }
-    .var-neg { color: #dc2626; font-weight: 700; }
+
+    .summary-meta {
+      color: var(--app-hint);
+      font-size: 12px;
+      line-height: 1.45;
+    }
+
+    .summary-heading {
+      margin: 0 0 7px;
+      color: var(--app-text);
+      font-size: 19px;
+      font-weight: 750;
+      letter-spacing: -0.025em;
+    }
+
+    .summary-list { margin: 12px 0; }
+
+    .var-pos, .var-neg {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-variant-numeric: tabular-nums;
+      font-weight: 750;
+    }
+
+    .var-pos { background: rgba(34, 197, 94, 0.12); color: #16a34a; }
+    .var-neg { background: rgba(239, 68, 68, 0.11); color: #dc2626; }
+
     .modal-bg {
       position: fixed;
+      z-index: 999;
       inset: 0;
-      background: rgba(0, 0, 0, 0.65);
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 16px;
-      z-index: 999;
+      padding:
+        calc(16px + env(safe-area-inset-top, 0px))
+        16px
+        calc(16px + env(safe-area-inset-bottom, 0px));
+      background: rgba(15, 23, 42, 0.58);
+      -webkit-backdrop-filter: blur(7px);
+      backdrop-filter: blur(7px);
     }
+
     .modal {
-      background: #ffffff;
-      border-radius: 14px;
-      padding: 20px;
-      max-width: 340px;
       width: 100%;
+      max-width: 360px;
+      padding: 22px 18px 18px;
+      border: 1px solid var(--app-border);
+      border-radius: 20px;
+      background: var(--app-surface);
+      color: var(--app-text);
       text-align: center;
-      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+      box-shadow: 0 24px 70px rgba(15, 23, 42, 0.24);
     }
+
     .modal h3 {
       margin: 0 0 8px;
-      font-size: 18px;
-      color: #111827;
+      color: var(--app-text);
+      font-size: 19px;
+      font-weight: 750;
+      letter-spacing: -0.025em;
     }
+
     .modal p {
-      margin: 0 0 16px;
+      margin: 0 0 18px;
+      color: var(--app-hint);
       font-size: 14px;
-      color: #4b5563;
-      line-height: 1.4;
+      line-height: 1.5;
     }
+
+    .modal button:last-child,
+    #sessionCard #endSessionBtn,
+    #newSessionBtn { margin-bottom: 0; }
+
     .divider {
-      text-align: center;
-      font-size: 12px;
-      color: #9ca3af;
-      margin: 6px 0 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 5px 0 12px;
+      color: var(--app-hint);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    .divider::before, .divider::after {
+      height: 1px;
+      flex: 1;
+      background: var(--app-border);
+      content: "";
+    }
+
+    @media (max-width: 360px) {
+      body { padding-right: 12px; padding-left: 12px; }
+      .card { padding: 14px; }
+      .setup-card { padding: 11px 12px 1px; }
+      .stat-grid { gap: 6px; }
+      .stat-val { font-size: 18px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        scroll-behavior: auto !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+      }
     }
   </style>
 </head>
 <body>
 
+  <main class="app-shell">
+    <header class="app-header">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M3.75 7.5 12 3.75l8.25 3.75v9L12 20.25 3.75 16.5v-9Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+          <path d="m4.2 7.8 7.8 3.75 7.8-3.75M12 11.55v8.25M8.25 5.45l8.1 3.7M7.1 10.1v3.5m2-2.55v4m2-3.05v5m4-6v4m2-5v2.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="brand-copy">
+        <h1 class="brand-title">Stock Check</h1>
+        <div class="brand-subtitle">HangPopok Scanner</div>
+      </div>
+    </header>
+
   <!-- Staff & Branch Setup -->
-  <div class="card">
+  <div class="card setup-card">
     <label for="branch">Branch</label>
     <select id="branch"></select>
 
@@ -226,25 +516,42 @@
   <!-- Step 1: Camera & Barcode Input -->
   <div id="scanSection" class="card">
     <div id="reader"></div>
-    <button id="startScanBtn" type="button">Start Camera Scanner</button>
-    <button id="stopScanBtn" type="button" class="secondary hidden">Stop Camera</button>
+    <button id="startScanBtn" type="button">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.2-1.5h4.6L15.5 6h2A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+        <circle cx="12" cy="12.5" r="3.25" stroke="currentColor" stroke-width="1.7"/>
+      </svg>
+      Start Camera Scanner
+    </button>
+    <button id="stopScanBtn" type="button" class="secondary hidden">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="5" y="5" width="14" height="14" rx="3" stroke="currentColor" stroke-width="1.8"/>
+      </svg>
+      Stop Camera
+    </button>
 
     <div class="divider">— or enter manually —</div>
 
     <input id="manualBarcode" type="text" placeholder="Type barcode or SKU code..." />
-    <button id="manualLookupBtn" type="button" class="secondary">Look Up Item</button>
+    <button id="manualLookupBtn" type="button" class="secondary">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="10.8" cy="10.8" r="6.3" stroke="currentColor" stroke-width="1.8"/>
+        <path d="m15.4 15.4 4.1 4.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+      </svg>
+      Look Up Item
+    </button>
   </div>
 
   <!-- Active Session Footer -->
   <div id="sessionCard" class="card hidden">
     <div id="sessionInfo" class="session-meta"></div>
-    <button id="endSessionBtn" type="button" class="success" style="margin-bottom:0;">End Session &amp; Get Readjustment List</button>
+    <button id="endSessionBtn" type="button" class="success">End Session &amp; Get Readjustment List</button>
   </div>
 
   <!-- Step 2: Enter Count -->
   <div id="countSection" class="card hidden">
     <div class="attempt-badge" id="attemptBadge">Attempt #1</div>
-    <div style="font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: 0.04em;">Scanned Item</div>
+    <div class="section-eyebrow">Scanned Item</div>
     <div id="itemName" class="item-title"></div>
     <div id="itemCode" class="item-code"></div>
 
@@ -257,14 +564,14 @@
 
   <!-- Step 3: End-of-Session Readjustment Summary -->
   <div id="summarySection" class="card hidden">
-    <h3 style="margin:0 0 4px;">Session Summary</h3>
-    <div id="summaryMeta" style="font-size:13px;color:#6b7280;"></div>
+    <h3 class="summary-heading">Session Summary</h3>
+    <div id="summaryMeta" class="summary-meta"></div>
 
     <div id="summaryStats" class="stat-grid"></div>
-    <div id="summaryList" style="margin: 12px 0;"></div>
+    <div id="summaryList" class="summary-list"></div>
 
     <button id="copySummaryBtn" type="button" class="secondary hidden">Copy Readjustment List</button>
-    <button id="newSessionBtn" type="button" style="margin-bottom:0;">Start New Session</button>
+    <button id="newSessionBtn" type="button">Start New Session</button>
   </div>
 
   <!-- Blind Recount Pop-up -->
@@ -286,6 +593,7 @@
       <button id="cancelEndBtn" type="button" class="secondary">Keep Scanning</button>
     </div>
   </div>
+  </main>
 
   <script>
     // =====================================================
