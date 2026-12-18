@@ -41,6 +41,10 @@
       background: #fff;
       color: #111827;
     }
+    input:disabled, select:disabled {
+      background: #f3f4f6;
+      color: #6b7280;
+    }
     input:focus, select:focus {
       outline: 2px solid #2563eb;
       border-color: #2563eb;
@@ -63,6 +67,10 @@
     }
     button.danger {
       background: #dc2626;
+      color: #ffffff;
+    }
+    button.success {
+      background: #16a34a;
       color: #ffffff;
     }
     #reader {
@@ -108,6 +116,61 @@
       color: #1d4ed8;
       margin-bottom: 10px;
     }
+    .session-meta {
+      font-size: 13px;
+      color: #4b5563;
+      margin-bottom: 10px;
+      text-align: center;
+    }
+    .stat-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin: 12px 0;
+    }
+    .stat-box {
+      background: #f9fafb;
+      border: 1px solid #e5e7eb;
+      border-radius: 8px;
+      padding: 10px 6px;
+      text-align: center;
+    }
+    .stat-val {
+      font-size: 20px;
+      font-weight: 700;
+      color: #111827;
+    }
+    .stat-val.warn-text { color: #b45309; }
+    .stat-val.ok-text { color: #15803d; }
+    .stat-lbl {
+      font-size: 11px;
+      color: #6b7280;
+      margin-top: 2px;
+    }
+    .summary-item {
+      border: 1px solid #e5e7eb;
+      border-left: 4px solid #dc2626;
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 8px;
+      background: #fff;
+    }
+    .summary-item-name {
+      font-weight: 700;
+      font-size: 15px;
+      color: #111827;
+    }
+    .summary-item-code {
+      font-size: 12px;
+      color: #6b7280;
+      margin: 2px 0 6px;
+    }
+    .summary-item-nums {
+      font-size: 13px;
+      color: #374151;
+    }
+    .var-pos { color: #15803d; font-weight: 700; }
+    .var-neg { color: #dc2626; font-weight: 700; }
     .modal-bg {
       position: fixed;
       inset: 0;
@@ -172,6 +235,12 @@
     <button id="manualLookupBtn" type="button" class="secondary">Look Up Item</button>
   </div>
 
+  <!-- Active Session Footer -->
+  <div id="sessionCard" class="card hidden">
+    <div id="sessionInfo" class="session-meta"></div>
+    <button id="endSessionBtn" type="button" class="success" style="margin-bottom:0;">End Session &amp; Get Readjustment List</button>
+  </div>
+
   <!-- Step 2: Enter Count -->
   <div id="countSection" class="card hidden">
     <div class="attempt-badge" id="attemptBadge">Attempt #1</div>
@@ -186,6 +255,18 @@
     <button id="cancelItemBtn" type="button" class="secondary">Cancel / Scan Another</button>
   </div>
 
+  <!-- Step 3: End-of-Session Readjustment Summary -->
+  <div id="summarySection" class="card hidden">
+    <h3 style="margin:0 0 4px;">Session Summary</h3>
+    <div id="summaryMeta" style="font-size:13px;color:#6b7280;"></div>
+
+    <div id="summaryStats" class="stat-grid"></div>
+    <div id="summaryList" style="margin: 12px 0;"></div>
+
+    <button id="copySummaryBtn" type="button" class="secondary hidden">Copy Readjustment List</button>
+    <button id="newSessionBtn" type="button" style="margin-bottom:0;">Start New Session</button>
+  </div>
+
   <!-- Blind Recount Pop-up -->
   <div id="recountModal" class="modal-bg hidden">
     <div class="modal">
@@ -196,17 +277,29 @@
     </div>
   </div>
 
+  <!-- End Session Confirmation Pop-up -->
+  <div id="endModal" class="modal-bg hidden">
+    <div class="modal">
+      <h3>End This Session?</h3>
+      <p>This will compile your readjustment list and send the summary to the Managers Telegram group.</p>
+      <button id="confirmEndBtn" type="button" class="success">Yes, End Session</button>
+      <button id="cancelEndBtn" type="button" class="secondary">Keep Scanning</button>
+    </div>
+  </div>
+
   <script>
     // =====================================================
     // 1. PASTE YOUR EXISTING APPS SCRIPT /exec URL BELOW
     // =====================================================
-    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw9CwRhLGvGlw96Tw_T2rOLMKTjehALOpChZdUaYkmhdHPvVS-mlKylJL0dMuV2GcX2/exec';
+    const APPS_SCRIPT_URL = 'PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE';
     const BRANCHES = [
       { name: 'MS store', outletId: null }
       // Add more branches later once you have their numeric outletId:
       // { name: 'Branch 2', outletId: 12345 }
     ];
     // =====================================================
+
+    const SESSION_KEY = 'stock_activeSession_v1';
 
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) {
@@ -223,8 +316,20 @@
     const empNameEl = document.getElementById('empName');
     const statusBox = document.getElementById('statusBox');
     const scanSection = document.getElementById('scanSection');
+    const sessionCard = document.getElementById('sessionCard');
+    const sessionInfo = document.getElementById('sessionInfo');
+    const endSessionBtn = document.getElementById('endSessionBtn');
     const countSection = document.getElementById('countSection');
+    const summarySection = document.getElementById('summarySection');
+    const summaryMeta = document.getElementById('summaryMeta');
+    const summaryStats = document.getElementById('summaryStats');
+    const summaryList = document.getElementById('summaryList');
+    const copySummaryBtn = document.getElementById('copySummaryBtn');
+    const newSessionBtn = document.getElementById('newSessionBtn');
     const recountModal = document.getElementById('recountModal');
+    const endModal = document.getElementById('endModal');
+    const confirmEndBtn = document.getElementById('confirmEndBtn');
+    const cancelEndBtn = document.getElementById('cancelEndBtn');
     const startScanBtn = document.getElementById('startScanBtn');
     const stopScanBtn = document.getElementById('stopScanBtn');
     const manualBarcodeEl = document.getElementById('manualBarcode');
@@ -260,6 +365,70 @@
     let currentItem = null;
     let attemptNumber = 1;
     let isBusy = false;
+    let lastSummaryData = null;
+
+    function loadSession() {
+      try {
+        const raw = localStorage.getItem(SESSION_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.startMs || !parsed.items) return null;
+        return parsed;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function saveSession(session) {
+      if (!session) {
+        localStorage.removeItem(SESSION_KEY);
+      } else {
+        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      }
+      renderSessionBar();
+    }
+
+    function recordSessionItem(serverTimeMs, branchName, employeeName, barcode) {
+      let session = loadSession();
+      if (!session) {
+        session = {
+          startMs: serverTimeMs || Date.now(),
+          branchName: branchName,
+          employeeName: employeeName,
+          items: {}
+        };
+      }
+      session.items[String(barcode || '').trim().toUpperCase()] = true;
+      saveSession(session);
+    }
+
+    function renderSessionBar() {
+      const session = loadSession();
+      const count = session ? Object.keys(session.items).length : 0;
+      const inScanView =
+        !scanSection.classList.contains('hidden') &&
+        countSection.classList.contains('hidden') &&
+        summarySection.classList.contains('hidden');
+
+      branchEl.disabled = count > 0;
+      empNameEl.disabled = count > 0;
+
+      if (count > 0) {
+        if (empNameEl.value !== session.employeeName) empNameEl.value = session.employeeName;
+        for (let i = 0; i < branchEl.options.length; i++) {
+          if (branchEl.options[i].text === session.branchName) {
+            branchEl.selectedIndex = i;
+            break;
+          }
+        }
+        sessionInfo.textContent =
+          count + ' item(s) checked this session (Branch & name locked until session ends)';
+        endSessionBtn.textContent = 'End Session (' + count + ' checked)';
+        sessionCard.classList.toggle('hidden', !inScanView);
+      } else {
+        sessionCard.classList.add('hidden');
+      }
+    }
 
     function showStatus(msg, type) {
       statusBox.textContent = msg;
@@ -276,6 +445,8 @@
       recountYesBtn.disabled = busy;
       recountNoBtn.disabled = busy;
       manualLookupBtn.disabled = busy;
+      endSessionBtn.disabled = busy;
+      confirmEndBtn.disabled = busy;
     }
 
     async function callBackend(payload) {
@@ -284,19 +455,15 @@
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify(payload)
       });
-      const responseText = await res.text();
+      const text = await res.text();
       let data;
       try {
-        data = JSON.parse(responseText);
+        data = JSON.parse(text);
       } catch (_) {
-        const snippet = responseText.replace(/\s+/g, ' ').trim().slice(0, 160);
-        throw new Error(
-          'Invalid server response (HTTP ' + res.status + '): ' +
-          (snippet || 'empty response')
-        );
+        throw new Error('Server returned HTTP ' + res.status + ': ' + text.slice(0, 120));
       }
       if (!res.ok) {
-        throw new Error('Server error (HTTP ' + res.status + ')');
+        throw new Error(data.error || 'Server error (' + res.status + ')');
       }
       return data;
     }
@@ -372,7 +539,6 @@
 
         if (!res.ok) {
           showStatus(res.error || 'Item not found.', 'err');
-          setBusy(false);
           return;
         }
 
@@ -387,6 +553,7 @@
 
         scanSection.classList.add('hidden');
         countSection.classList.remove('hidden');
+        renderSessionBar();
         qtyInputEl.focus();
       } catch (err) {
         showStatus('Connection failed: ' + err.message, 'err');
@@ -407,13 +574,14 @@
       }
 
       const branchName = branchEl.options[branchEl.selectedIndex].text;
+      const empName = empNameEl.value.trim();
       setBusy(true);
       showStatus(forceConfirm ? 'Saving confirmed variance...' : 'Checking stock...', 'warn');
 
       try {
         const res = await callBackend({
           action: 'submit',
-          employeeName: empNameEl.value.trim(),
+          employeeName: empName,
           branchName: branchName,
           outletId: branchEl.value ? Number(branchEl.value) : null,
           telegramUserId: telegramUserId,
@@ -436,15 +604,18 @@
         }
 
         const finishedName = currentItem.productName;
+        const finishedCode = currentItem.barcode;
         currentItem = null;
         recountModal.classList.add('hidden');
         countSection.classList.add('hidden');
         scanSection.classList.remove('hidden');
 
+        recordSessionItem(res.serverTimeMs, branchName, empName, finishedCode);
+
         if (res.status === 'matched') {
           showStatus('Saved: ' + finishedName + ' (Exact match)', 'ok');
         } else {
-          showStatus('Variance logged & manager notified: ' + finishedName, 'warn');
+          showStatus('Variance saved for End Session list: ' + finishedName, 'warn');
         }
       } catch (err) {
         recountModal.classList.add('hidden');
@@ -454,12 +625,172 @@
       }
     }
 
+    function addStatBox(val, label, extraClass) {
+      const box = document.createElement('div');
+      box.className = 'stat-box';
+      const v = document.createElement('div');
+      v.className = 'stat-val' + (extraClass ? ' ' + extraClass : '');
+      v.textContent = String(val);
+      const l = document.createElement('div');
+      l.className = 'stat-lbl';
+      l.textContent = label;
+      box.appendChild(v);
+      box.appendChild(l);
+      summaryStats.appendChild(box);
+    }
+
+    function renderSummary(data) {
+      lastSummaryData = data;
+      summaryMeta.textContent = data.branchName + ' — ' + data.employeeName;
+
+      summaryStats.innerHTML = '';
+      addStatBox(data.totalChecked, 'Checked', '');
+      addStatBox(data.matchedCount, 'Matched', 'ok-text');
+      addStatBox(data.adjustmentCount, 'Readjust', data.adjustmentCount > 0 ? 'warn-text' : 'ok-text');
+
+      summaryList.innerHTML = '';
+      if (data.adjustmentCount === 0) {
+        const msg = document.createElement('div');
+        msg.className = 'status ok';
+        msg.textContent = 'All counted items matched HangPopok POS. No adjustments needed.';
+        summaryList.appendChild(msg);
+        copySummaryBtn.classList.add('hidden');
+      } else if (!data.showListToStaff) {
+        const msg = document.createElement('div');
+        msg.className = 'status warn';
+        msg.textContent =
+          data.adjustmentCount + ' item(s) need readjustment. Full list sent to Managers Telegram group.';
+        summaryList.appendChild(msg);
+        copySummaryBtn.classList.add('hidden');
+      } else {
+        const heading = document.createElement('div');
+        heading.style.fontWeight = '700';
+        heading.style.fontSize = '14px';
+        heading.style.marginBottom = '8px';
+        heading.textContent = 'Items to Readjust in HangPopok POS:';
+        summaryList.appendChild(heading);
+
+        data.adjustments.forEach((item, idx) => {
+          const card = document.createElement('div');
+          card.className = 'summary-item';
+
+          const name = document.createElement('div');
+          name.className = 'summary-item-name';
+          name.textContent = (idx + 1) + '. ' + item.productName;
+
+          const code = document.createElement('div');
+          code.className = 'summary-item-code';
+          code.textContent = 'Code / Barcode: ' + item.barcode;
+
+          const nums = document.createElement('div');
+          nums.className = 'summary-item-nums';
+          nums.appendChild(document.createTextNode('POS: ' + item.expectedQty + ' → Counted: ' + item.countedQty + ' ('));
+
+          const diff = document.createElement('span');
+          diff.className = item.variance > 0 ? 'var-pos' : 'var-neg';
+          diff.textContent = (item.variance > 0 ? '+' : '') + item.variance;
+          nums.appendChild(diff);
+          nums.appendChild(document.createTextNode(')'));
+
+          card.appendChild(name);
+          card.appendChild(code);
+          card.appendChild(nums);
+          summaryList.appendChild(card);
+        });
+
+        copySummaryBtn.classList.remove('hidden');
+      }
+
+      scanSection.classList.add('hidden');
+      countSection.classList.add('hidden');
+      sessionCard.classList.add('hidden');
+      summarySection.classList.remove('hidden');
+
+      if (data.managerNotified) {
+        showStatus('Session ended & readjustment list sent to Managers group.', 'ok');
+      } else {
+        showStatus('Session ended. Note: Telegram Managers alert could not be sent (check Script Properties).', 'warn');
+      }
+    }
+
+    async function endSession() {
+      const session = loadSession();
+      if (!session || !session.startMs || isBusy) return;
+
+      endModal.classList.add('hidden');
+      await stopCamera();
+      setBusy(true);
+      showStatus('Building readjustment list...', 'warn');
+
+      try {
+        const res = await callBackend({
+          action: 'end_session',
+          branchName: session.branchName,
+          employeeName: session.employeeName,
+          telegramUserId: telegramUserId,
+          sessionStartMs: session.startMs
+        });
+
+        if (!res.ok) {
+          showStatus(res.error || 'Could not generate session summary.', 'err');
+          return;
+        }
+
+        saveSession(null);
+        renderSummary(res);
+      } catch (err) {
+        showStatus('Connection failed: ' + err.message, 'err');
+      } finally {
+        setBusy(false);
+      }
+    }
+
+    function copySummaryText() {
+      if (!lastSummaryData || !lastSummaryData.adjustments || !lastSummaryData.adjustments.length) return;
+      const lines = [
+        'HangPopok Readjustment List',
+        'Branch: ' + lastSummaryData.branchName,
+        'Staff: ' + lastSummaryData.employeeName,
+        ''
+      ];
+      lastSummaryData.adjustments.forEach((item, idx) => {
+        const sign = item.variance > 0 ? '+' : '';
+        lines.push(
+          (idx + 1) + '. ' + item.productName + ' (' + item.barcode + ') — POS: ' +
+          item.expectedQty + ' -> Counted: ' + item.countedQty + ' (' + sign + item.variance + ')'
+        );
+      });
+      const text = lines.join('\n');
+
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          showStatus('Readjustment list copied!', 'ok');
+        }).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
+      }
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showStatus('Readjustment list copied!', 'ok');
+      } catch (_) {
+        showStatus('Could not copy automatically — please copy from Telegram.', 'warn');
+      }
+      document.body.removeChild(ta);
+    }
+
     startScanBtn.addEventListener('click', startCamera);
     stopScanBtn.addEventListener('click', stopCamera);
 
-    manualLookupBtn.addEventListener('click', () => {
-      lookupBarcode(manualBarcodeEl.value);
-    });
+    manualLookupBtn.addEventListener('click', () => lookupBarcode(manualBarcodeEl.value));
     manualBarcodeEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') lookupBarcode(manualBarcodeEl.value);
     });
@@ -475,6 +806,7 @@
       countSection.classList.add('hidden');
       scanSection.classList.remove('hidden');
       hideStatus();
+      renderSessionBar();
     });
 
     recountYesBtn.addEventListener('click', () => {
@@ -486,6 +818,24 @@
     });
 
     recountNoBtn.addEventListener('click', () => submitCount(true));
+
+    endSessionBtn.addEventListener('click', async () => {
+      await stopCamera();
+      endModal.classList.remove('hidden');
+    });
+    cancelEndBtn.addEventListener('click', () => endModal.classList.add('hidden'));
+    confirmEndBtn.addEventListener('click', endSession);
+
+    copySummaryBtn.addEventListener('click', copySummaryText);
+    newSessionBtn.addEventListener('click', () => {
+      lastSummaryData = null;
+      summarySection.classList.add('hidden');
+      scanSection.classList.remove('hidden');
+      hideStatus();
+      renderSessionBar();
+    });
+
+    renderSessionBar();
   </script>
 </body>
 </html>
