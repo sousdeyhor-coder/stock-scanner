@@ -6,6 +6,7 @@
   <title>Stock Check Scanner</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@ericblade/quagga2/dist/quagga.min.js"></script>
   <style>
     :root {
       color-scheme: light dark;
@@ -563,7 +564,6 @@
       Stop Camera
     </button>
     <button id="photoScanBtn" type="button" class="secondary photo-scan-btn">📸 Take Photo of Barcode</button>
-    <button id="scanBarcodePhotoBtn" type="button" class="secondary photo-scan-btn">📸 Scan Barcode Photo</button>
     <button id="openBrowserBtn" type="button" class="secondary photo-scan-btn">🌐 Open in Safari (Live Camera)</button>
     <input id="barcodePhotoInput" type="file" accept="image/*" capture="environment" class="hidden" />
     <div id="fileScanReader" class="hidden"></div>
@@ -695,7 +695,6 @@
     const startScanBtn = document.getElementById('startScanBtn');
     const stopScanBtn = document.getElementById('stopScanBtn');
     const photoScanBtn = document.getElementById('photoScanBtn');
-    const scanBarcodePhotoBtn = document.getElementById('scanBarcodePhotoBtn');
     const openBrowserBtn = document.getElementById('openBrowserBtn');
     const barcodePhotoInput = document.getElementById('barcodePhotoInput');
     const manualBarcodeEl = document.getElementById('manualBarcode');
@@ -708,6 +707,8 @@
     const cancelItemBtn = document.getElementById('cancelItemBtn');
     const recountYesBtn = document.getElementById('recountYesBtn');
     const recountNoBtn = document.getElementById('recountNoBtn');
+
+    if (!tg || !tg.initData) openBrowserBtn.classList.add('hidden');
 
     BRANCHES.forEach((b) => {
       const opt = document.createElement('option');
@@ -868,7 +869,18 @@
       hideStatus();
 
       if (!scanner) {
-        scanner = new Html5Qrcode('reader');
+        scanner = new Html5Qrcode('reader', {
+          formatsToSupport: [
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.ITF,
+            Html5QrcodeSupportedFormats.QR_CODE
+          ]
+        });
       }
       if (scanner.isScanning) return;
 
@@ -877,8 +889,11 @@
 
       const cameraConfig = {
         fps: 10,
-        qrbox: { width: 250, height: 140 },
-        aspectRatio: 1.5
+        qrbox: (viewfinderWidth, viewfinderHeight) => ({
+          width: Math.min(Math.floor(viewfinderWidth * 0.94), 420),
+          height: Math.min(Math.floor(viewfinderHeight * 0.42), 130)
+        }),
+        aspectRatio: 2
       };
 
       try {
@@ -964,6 +979,216 @@
       }
     }
 
+    function renderVariant(bitmap, options) {
+      const crop = Boolean(options.crop);
+      const angleDeg = Number(options.angleDeg || 0);
+      const highContrast = Boolean(options.highContrast);
+      const sourceWidth = bitmap.width;
+      const sourceHeight = bitmap.height;
+      const cropWidth = crop ? sourceWidth * 0.75 : sourceWidth;
+      const cropHeight = crop ? sourceHeight * 0.55 : sourceHeight;
+      const sourceX = crop ? (sourceWidth - cropWidth) / 2 : 0;
+      const sourceY = crop ? (sourceHeight - cropHeight) / 2 : 0;
+      const radians = (angleDeg * Math.PI) / 180;
+      const absCos = Math.abs(Math.cos(radians));
+      const absSin = Math.abs(Math.sin(radians));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.ceil(cropWidth * absCos + cropHeight * absSin));
+      canvas.height = Math.max(1, Math.ceil(cropWidth * absSin + cropHeight * absCos));
+
+      const context = canvas.getContext('2d', { willReadFrequently: highContrast });
+      context.translate(canvas.width / 2, canvas.height / 2);
+      context.rotate(radians);
+      context.drawImage(
+        bitmap,
+        sourceX,
+        sourceY,
+        cropWidth,
+        cropHeight,
+        -cropWidth / 2,
+        -cropHeight / 2,
+        cropWidth,
+        cropHeight
+      );
+
+      if (highContrast) {
+        const imageData = context.getImageData(0, 0, canvas.width, canvas.height);
+        const pixels = imageData.data;
+        for (let i = 0; i < pixels.length; i += 4) {
+          const gray = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+          const boosted = Math.max(0, Math.min(255, (gray - 128) * 1.6 + 128));
+          pixels[i] = boosted;
+          pixels[i + 1] = boosted;
+          pixels[i + 2] = boosted;
+        }
+        context.putImageData(imageData, 0, 0);
+      }
+
+      return canvas;
+    }
+
+    function isUsableQuaggaResult(result) {
+      const codeResult = result && result.codeResult;
+      const text = codeResult && String(codeResult.code || '').trim();
+      if (!text) return false;
+
+      const errors = (codeResult.decodedCodes || [])
+        .map((decodedCode) => decodedCode && decodedCode.error)
+        .filter((error) => typeof error === 'number' && Number.isFinite(error));
+      if (errors.length && errors.reduce((sum, error) => sum + error, 0) / errors.length > 0.25) {
+        return false;
+      }
+      return true;
+    }
+
+    function decodeQuaggaCanvas(canvas, patchSize) {
+      return new Promise((resolve) => {
+        if (typeof Quagga === 'undefined' || !Quagga || typeof Quagga.decodeSingle !== 'function') {
+          resolve('');
+          return;
+        }
+
+        try {
+          Quagga.decodeSingle({
+            src: canvas.toDataURL('image/jpeg', 0.92),
+            locate: true,
+            inputStream: { size: 1200 },
+            locator: { patchSize: patchSize, halfSample: true },
+            decoder: {
+              readers: [
+                'code_128_reader',
+                'ean_reader',
+                'ean_8_reader',
+                'code_39_reader',
+                'upc_reader'
+              ]
+            }
+          }, (result) => resolve(isUsableQuaggaResult(result) ? result.codeResult.code.trim() : ''));
+        } catch (_) {
+          resolve('');
+        }
+      });
+    }
+
+    async function decodeHtml5Canvas(canvas, fileName) {
+      let scannerForFile = null;
+      try {
+        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
+        if (!blob) return '';
+        const blobFile = new File([blob], fileName || 'barcode-photo.jpg', {
+          type: blob.type || 'image/jpeg',
+          lastModified: Date.now()
+        });
+        scannerForFile = new Html5Qrcode('fileScanReader');
+        fileScanner = scannerForFile;
+        return String(await scannerForFile.scanFile(blobFile, false) || '').trim();
+      } catch (_) {
+        return '';
+      } finally {
+        if (scannerForFile) {
+          try {
+            await scannerForFile.clear();
+          } catch (_) {}
+        }
+        if (fileScanner === scannerForFile) fileScanner = null;
+      }
+    }
+
+    async function decodeBarcodeFromFile(file) {
+      let bitmap = null;
+      let objectUrl = '';
+      let imageElement = null;
+      try {
+        if (typeof createImageBitmap === 'function') {
+          try {
+            bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+          } catch (_) {
+            bitmap = null;
+          }
+        }
+
+        if (!bitmap) {
+          objectUrl = URL.createObjectURL(file);
+          imageElement = new Image();
+          imageElement.src = objectUrl;
+          if (typeof imageElement.decode === 'function') {
+            await imageElement.decode();
+          } else {
+            await new Promise((resolve, reject) => {
+              imageElement.onload = resolve;
+              imageElement.onerror = reject;
+            });
+          }
+          bitmap = imageElement;
+        }
+
+        const originalWidth = bitmap.width || bitmap.naturalWidth;
+        const originalHeight = bitmap.height || bitmap.naturalHeight;
+        if (!originalWidth || !originalHeight) return '';
+        const scale = Math.min(1, 1400 / Math.max(originalWidth, originalHeight));
+        const resizedCanvas = document.createElement('canvas');
+        resizedCanvas.width = Math.max(1, Math.round(originalWidth * scale));
+        resizedCanvas.height = Math.max(1, Math.round(originalHeight * scale));
+        const resizedContext = resizedCanvas.getContext('2d');
+        resizedContext.drawImage(bitmap, 0, 0, resizedCanvas.width, resizedCanvas.height);
+
+        const fullVariant = renderVariant(resizedCanvas, {
+          crop: false,
+          angleDeg: 0,
+          highContrast: false
+        });
+        const centerVariant = renderVariant(resizedCanvas, {
+          crop: true,
+          angleDeg: 0,
+          highContrast: false
+        });
+
+        if (typeof Quagga !== 'undefined') {
+          let decoded = await decodeQuaggaCanvas(fullVariant, 'medium');
+          if (decoded) return decoded;
+          decoded = await decodeQuaggaCanvas(centerVariant, 'medium');
+          if (decoded) return decoded;
+          decoded = await decodeQuaggaCanvas(centerVariant, 'large');
+          if (decoded) return decoded;
+        }
+
+        if (typeof window.BarcodeDetector === 'function') {
+          try {
+            const detector = new window.BarcodeDetector({
+              formats: ['code_128', 'ean_13', 'ean_8', 'code_39', 'upc_a', 'upc_e', 'itf', 'qr_code']
+            });
+            const detected = await detector.detect(resizedCanvas);
+            const match = detected.find((item) => String(item.rawValue || '').trim());
+            if (match) return String(match.rawValue).trim();
+          } catch (_) {}
+        }
+
+        const variants = [
+          ...[0, -8, 8, -16, 16, 90].map((angleDeg) => ({
+            crop: true,
+            angleDeg: angleDeg,
+            highContrast: false
+          })),
+          { crop: false, angleDeg: 0, highContrast: false },
+          ...[0, -8, 8].map((angleDeg) => ({
+            crop: true,
+            angleDeg: angleDeg,
+            highContrast: true
+          }))
+        ];
+        for (const options of variants) {
+          const variantCanvas = renderVariant(resizedCanvas, options);
+          const decoded = await decodeHtml5Canvas(variantCanvas, file.name);
+          if (decoded) return decoded;
+        }
+        return '';
+      } finally {
+        if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+        if (imageElement) imageElement.src = '';
+      }
+    }
+
     async function scanBarcodePhotoFile(event) {
       const file = event.target.files && event.target.files[0];
       if (!file) {
@@ -971,7 +1196,6 @@
         return;
       }
 
-      let decodedText = '';
       try {
         await stopCamera();
         if (scanner) {
@@ -980,27 +1204,22 @@
           } catch (_) {}
           scanner = null;
         }
-        fileScanner = new Html5Qrcode('fileScanReader');
-        decodedText = await fileScanner.scanFile(file, false);
-      } catch (_) {
-        decodedText = '';
-      } finally {
-        if (fileScanner) {
-          try {
-            await fileScanner.clear();
-          } catch (_) {}
-          fileScanner = null;
+        const decodedText = await decodeBarcodeFromFile(file);
+        if (decodedText) {
+          await lookupBarcode(decodedText);
+        } else {
+          showStatus(
+            'No barcode detected. Retake a sharper, closer photo or type the code manually.',
+            'warn'
+          );
         }
-        barcodePhotoInput.value = '';
-      }
-
-      if (decodedText) {
-        await lookupBarcode(decodedText);
-      } else {
+      } catch (_) {
         showStatus(
-          'No barcode detected. Retake a sharper, closer photo or type the code manually.',
+          'Could not read this photo. Retake a sharper, closer photo or type the code manually.',
           'warn'
         );
+      } finally {
+        barcodePhotoInput.value = '';
       }
     }
 
@@ -1326,7 +1545,6 @@
     startScanBtn.addEventListener('click', startCamera);
     stopScanBtn.addEventListener('click', stopCamera);
     photoScanBtn.addEventListener('click', scanBarcodePhoto);
-    scanBarcodePhotoBtn.addEventListener('click', scanBarcodePhoto);
     openBrowserBtn.addEventListener('click', openInBrowser);
     barcodePhotoInput.addEventListener('change', scanBarcodePhotoFile);
 
