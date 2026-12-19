@@ -196,6 +196,12 @@
       box-shadow: none;
     }
 
+    button.photo-scan-btn {
+      min-height: 40px;
+      padding: 8px 12px;
+      font-size: 14px;
+    }
+
     button.danger {
       background: #dc2626;
       color: #ffffff;
@@ -529,6 +535,9 @@
       </svg>
       Stop Camera
     </button>
+    <button id="scanBarcodePhotoBtn" type="button" class="secondary photo-scan-btn">📸 Scan Barcode Photo</button>
+    <input id="barcodePhotoInput" type="file" accept="image/*" capture="environment" class="hidden" />
+    <div id="fileScanTemp" class="hidden"></div>
 
     <div class="divider">— or enter manually —</div>
 
@@ -640,6 +649,8 @@
     const cancelEndBtn = document.getElementById('cancelEndBtn');
     const startScanBtn = document.getElementById('startScanBtn');
     const stopScanBtn = document.getElementById('stopScanBtn');
+    const scanBarcodePhotoBtn = document.getElementById('scanBarcodePhotoBtn');
+    const barcodePhotoInput = document.getElementById('barcodePhotoInput');
     const manualBarcodeEl = document.getElementById('manualBarcode');
     const manualLookupBtn = document.getElementById('manualLookupBtn');
     const itemNameEl = document.getElementById('itemName');
@@ -670,6 +681,7 @@
     });
 
     let scanner = null;
+    let fileScanner = null;
     let currentItem = null;
     let attemptNumber = 1;
     let isBusy = false;
@@ -785,6 +797,10 @@
         empNameEl.focus();
         return;
       }
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+        showStatus('Camera is unavailable. Use "Scan Barcode Photo" below or type the code manually.', 'err');
+        return;
+      }
       hideStatus();
 
       if (!scanner) {
@@ -795,18 +811,56 @@
       startScanBtn.classList.add('hidden');
       stopScanBtn.classList.remove('hidden');
 
+      const cameraConfig = {
+        fps: 10,
+        qrbox: { width: 250, height: 140 },
+        aspectRatio: 1.5
+      };
+
       try {
         await scanner.start(
           { facingMode: 'environment' },
-          {
-            fps: 10,
-            qrbox: { width: 250, height: 140 },
-            aspectRatio: 1.5
-          },
+          cameraConfig,
           onBarcodeScanned
         );
       } catch (err) {
-        showStatus('Camera error: ' + err, 'err');
+        let cameraError = err;
+        if (err && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError')) {
+          try {
+            if (scanner.isScanning) await scanner.stop();
+            const cameras = await Html5Qrcode.getCameras();
+            const backCamera =
+              cameras.slice().reverse().find((camera) => /back|rear|environment/i.test(camera.label)) ||
+              cameras[cameras.length - 1];
+            if (backCamera) {
+              await scanner.start(backCamera.id, cameraConfig, onBarcodeScanned);
+              return;
+            }
+          } catch (fallbackErr) {
+            cameraError = fallbackErr;
+          }
+        }
+
+        try {
+          if (scanner && scanner.isScanning) await scanner.stop();
+        } catch (_) {}
+        try {
+          if (scanner) await scanner.clear();
+        } catch (_) {}
+        scanner = null;
+
+        const errorText = [cameraError && cameraError.name, cameraError && cameraError.message, cameraError]
+          .filter(Boolean)
+          .join(' ');
+        if (/NotAllowedError|PermissionDeniedError|denied|not allowed/i.test(errorText)) {
+          showStatus(
+            'Camera blocked. On iPhone: Settings → Apps → Telegram → Camera (ON), then tap ⋯ → Reload Page. Or use "Scan Barcode Photo" below.\n' +
+              'កាមេរ៉ាត្រូវបានបិទ។ សូមបើក Settings → Telegram → Camera រួចផ្ទុកទំព័រឡើងវិញ ឬប្រើប៊ូតុងថតរូបបាកូដខាងក្រោម។',
+            'err'
+          );
+        } else {
+          showStatus('Camera error: ' + cameraError, 'err');
+        }
         startScanBtn.classList.remove('hidden');
         stopScanBtn.classList.add('hidden');
       }
@@ -820,6 +874,55 @@
       }
       startScanBtn.classList.remove('hidden');
       stopScanBtn.classList.add('hidden');
+    }
+
+    async function scanBarcodePhoto() {
+      if (!empNameEl.value.trim()) {
+        showStatus('Please type your name first.', 'err');
+        empNameEl.focus();
+        return;
+      }
+      barcodePhotoInput.click();
+    }
+
+    async function scanBarcodePhotoFile(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) {
+        barcodePhotoInput.value = '';
+        return;
+      }
+
+      let decodedText = '';
+      try {
+        await stopCamera();
+        if (scanner) {
+          try {
+            await scanner.clear();
+          } catch (_) {}
+          scanner = null;
+        }
+        fileScanner = new Html5Qrcode('fileScanTemp');
+        decodedText = await fileScanner.scanFile(file, false);
+      } catch (_) {
+        decodedText = '';
+      } finally {
+        if (fileScanner) {
+          try {
+            await fileScanner.clear();
+          } catch (_) {}
+          fileScanner = null;
+        }
+        barcodePhotoInput.value = '';
+      }
+
+      if (decodedText) {
+        await lookupBarcode(decodedText);
+      } else {
+        showStatus(
+          'No barcode detected. Retake a sharper, closer photo or type the code manually.',
+          'warn'
+        );
+      }
     }
 
     async function onBarcodeScanned(decodedText) {
@@ -1100,6 +1203,8 @@
 
     startScanBtn.addEventListener('click', startCamera);
     stopScanBtn.addEventListener('click', stopCamera);
+    scanBarcodePhotoBtn.addEventListener('click', scanBarcodePhoto);
+    barcodePhotoInput.addEventListener('change', scanBarcodePhotoFile);
 
     manualLookupBtn.addEventListener('click', () => lookupBarcode(manualBarcodeEl.value));
     manualBarcodeEl.addEventListener('keydown', (e) => {
