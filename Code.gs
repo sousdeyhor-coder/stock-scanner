@@ -12,7 +12,6 @@ const CONFIG = {
   MINI_APP_URL: "https://t.me/stockms456000checkbot/scanner",
   /* Change "scanner" if you used a different /newapp short name */ SEND_IMMEDIATE_VARIANCE_ALERT: false,
   /* Set true to also send per-item alerts before End Session */ SHOW_ADJUSTMENT_LIST_TO_STAFF: true,
-  /* Set false if only managers in Telegram should see POS expected qty */ SEND_STOCKTAKE_XLSX: false,
   /* Set true later to also attach importStocktake_*.xlsx in Telegram */ SEND_STOCKTAKE_XLSX: false,
   /* Set false to send stock alerts only to MANAGER_CHAT_ID */ ALSO_ALERT_STAFF_GROUPS: true,
 };
