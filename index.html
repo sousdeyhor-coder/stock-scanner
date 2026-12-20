@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Stock Check Scanner</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.8/dist/iife/reader/index.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@ericblade/quagga2/dist/quagga.min.js"></script>
   <style>
     :root {
@@ -245,15 +245,122 @@
     #reader {
       width: 100%;
       margin-bottom: 10px;
-      border: 1px solid var(--app-border);
-      border-radius: 13px;
-      overflow: hidden;
-      background: #000;
     }
 
     #reader:empty {
       display: none;
     }
+
+    .camera-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      overflow: hidden;
+      border-radius: 12px;
+      background: #000;
+      isolation: isolate;
+    }
+
+    #liveVideo {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .scan-mask {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+
+    .scan-window {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 86%;
+      height: 36%;
+      border: 1px solid rgba(255, 255, 255, 0.88);
+      border-radius: 10px;
+      box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.48), 0 0 16px rgba(255, 255, 255, 0.16);
+      transform: translate(-50%, -50%);
+      transition: border-color 0.12s ease, box-shadow 0.12s ease;
+    }
+
+    .scan-window::after {
+      position: absolute;
+      top: 50%;
+      left: 0;
+      width: 100%;
+      height: 2px;
+      background: #ff334b;
+      box-shadow: 0 0 8px 2px rgba(255, 33, 59, 0.72);
+      content: "";
+      animation: laser-sweep 1.7s ease-in-out infinite alternate;
+    }
+
+    .camera-frame.locked .scan-window {
+      border-color: #22e58a;
+      box-shadow: 0 0 0 999px rgba(0, 0, 0, 0.48), 0 0 20px 3px rgba(34, 229, 138, 0.8);
+    }
+
+    .camera-frame.locked .scan-window::after { opacity: 0; }
+
+    @keyframes laser-sweep {
+      from { transform: translateY(-45px); }
+      to { transform: translateY(45px); }
+    }
+
+    .camera-controls {
+      position: absolute;
+      z-index: 1;
+      top: 10px;
+      right: 10px;
+      left: 10px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .camera-control-group {
+      display: flex;
+      gap: 5px;
+      pointer-events: auto;
+    }
+
+    .camera-controls button {
+      width: auto;
+      min-width: 40px;
+      min-height: 34px;
+      margin: 0;
+      padding: 6px 9px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.74);
+      color: #fff;
+      font-size: 12px;
+      line-height: 1;
+      box-shadow: none;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      touch-action: manipulation;
+    }
+
+    .camera-controls button.active {
+      border-color: rgba(255, 255, 255, 0.9);
+      background: #fff;
+      color: #111827;
+    }
+
+    .camera-controls button.auto-scan {
+      font-size: 11px;
+      white-space: nowrap;
+    }
+
+    .camera-controls button.auto-scan[aria-pressed="false"] { opacity: 0.72; }
 
     .hidden { display: none !important; }
 
@@ -650,7 +757,25 @@
 
   <!-- Step 1: Camera & Barcode Input -->
   <div id="scanSection" class="card">
-    <div id="reader"></div>
+    <div id="reader" class="hidden">
+      <div class="camera-frame" id="cameraFrame">
+        <video id="liveVideo" autoplay playsinline muted></video>
+        <div class="scan-mask" aria-hidden="true">
+          <div class="scan-window"></div>
+        </div>
+        <div class="camera-controls">
+          <div id="zoomControls" class="camera-control-group hidden" aria-label="Camera zoom">
+            <button type="button" data-zoom="1">1×</button>
+            <button type="button" data-zoom="1.5">1.5×</button>
+            <button type="button" data-zoom="2">2×</button>
+          </div>
+          <div class="camera-control-group">
+            <button id="torchBtn" type="button" class="hidden" aria-label="Toggle flashlight" aria-pressed="false">🔦</button>
+            <button id="autoScanBtn" type="button" class="auto-scan" aria-pressed="true">⚡ Auto-Scan Next</button>
+          </div>
+        </div>
+      </div>
+    </div>
     <button id="startScanBtn" type="button">
       <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
         <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.2-1.5h4.6L15.5 6h2A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5v-8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
@@ -664,11 +789,9 @@
       </svg>
       Stop Camera
     </button>
-    <button id="photoScanBtn" type="button" class="secondary photo-scan-btn">📸 Take Photo of Barcode</button>
+    <button id="photoScanBtn" type="button" class="secondary photo-scan-btn hidden">📸 Scan Barcode Photo</button>
     <button id="openBrowserBtn" type="button" class="secondary photo-scan-btn">🌐 Open in Safari (Live Camera)</button>
     <input id="barcodePhotoInput" type="file" accept="image/*" capture="environment" class="hidden" />
-    <div id="fileScanReader" class="hidden"></div>
-    <div id="fileScanTemp" class="hidden"></div>
 
     <div class="divider">— or enter manually —</div>
 
@@ -764,6 +887,13 @@
     // 1. PASTE YOUR EXISTING APPS SCRIPT /exec URL BELOW
     // =====================================================
     const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw9CwRhLGvGlw96Tw_T2rOLMKTjehALOpChZdUaYkmhdHPvVS-mlKylJL0dMuV2GcX2/exec';
+    try {
+      if (window.ZXingWASM && typeof window.ZXingWASM.prepareZXingModule === 'function') {
+        const wasmWarmup = window.ZXingWASM.prepareZXingModule({ fireImmediately: true });
+        if (wasmWarmup && typeof wasmWarmup.catch === 'function') wasmWarmup.catch(() => {});
+      }
+    } catch (_) {}
+
     const BRANCHES = [
       { name: 'MS store', outletId: null }
       // Add more branches later once you have their numeric outletId:
@@ -814,6 +944,12 @@
     const cancelEndBtn = document.getElementById('cancelEndBtn');
     const startScanBtn = document.getElementById('startScanBtn');
     const stopScanBtn = document.getElementById('stopScanBtn');
+    const readerEl = document.getElementById('reader');
+    const liveVideo = document.getElementById('liveVideo');
+    const cameraFrame = document.getElementById('cameraFrame');
+    const zoomControls = document.getElementById('zoomControls');
+    const torchBtn = document.getElementById('torchBtn');
+    const autoScanBtn = document.getElementById('autoScanBtn');
     const photoScanBtn = document.getElementById('photoScanBtn');
     const openBrowserBtn = document.getElementById('openBrowserBtn');
     const barcodePhotoInput = document.getElementById('barcodePhotoInput');
@@ -870,8 +1006,24 @@
       loadTodaysSchedule();
     });
 
-    let scanner = null;
-    let fileScanner = null;
+    let cameraStream = null;
+    let cameraTrack = null;
+    let cameraStarting = false;
+    let scanLoopId = 0;
+    let isDecodingFrame = false;
+    let lastFrameScanAt = 0;
+    let lockCandidate = null;
+    let barcodeDetector = null;
+    let nativeDetectorUnavailable = false;
+    let torchOn = false;
+    let cameraZoom = 1;
+    let autoResumeTimer = 0;
+    let autoScanNext = true;
+    try {
+      autoScanNext = localStorage.getItem('stock_autoScanNext') !== 'false';
+    } catch (_) {}
+    const liveCanvas = document.createElement('canvas');
+    const liveContext = liveCanvas.getContext('2d', { willReadFrequently: true });
     let currentItem = null;
     let attemptNumber = 1;
     let isBusy = false;
@@ -1145,103 +1297,286 @@
       return data;
     }
 
+    function setAutoScanNext(enabled) {
+      autoScanNext = enabled;
+      autoScanBtn.setAttribute('aria-pressed', String(enabled));
+      autoScanBtn.classList.toggle('active', enabled);
+      try {
+        localStorage.setItem('stock_autoScanNext', String(enabled));
+      } catch (_) {}
+    }
+
+    autoScanBtn.setAttribute('aria-pressed', String(autoScanNext));
+    autoScanBtn.classList.toggle('active', autoScanNext);
+
+    async function applyCameraZoom(value) {
+      if (!cameraTrack) return;
+      let zoomCapability;
+      try {
+        zoomCapability = cameraTrack.getCapabilities && cameraTrack.getCapabilities().zoom;
+      } catch (_) {
+        return;
+      }
+      if (!zoomCapability) return;
+      const minZoom = Number(zoomCapability.min) || 1;
+      const maxZoom = Number(zoomCapability.max) || 1;
+      const requestedZoom = Math.max(minZoom, Math.min(Number(value), maxZoom));
+      try {
+        await cameraTrack.applyConstraints({ advanced: [{ zoom: requestedZoom }] });
+        cameraZoom = requestedZoom;
+        zoomControls.querySelectorAll('[data-zoom]').forEach((button) => {
+          button.classList.toggle('active', Number(button.dataset.zoom) === cameraZoom);
+        });
+      } catch (err) {
+        showStatus('Could not change camera zoom: ' + (err.message || err), 'warn');
+      }
+    }
+
+    async function toggleTorch() {
+      if (!cameraTrack) return;
+      const nextState = !torchOn;
+      try {
+        await cameraTrack.applyConstraints({ advanced: [{ torch: nextState }] });
+        torchOn = nextState;
+        torchBtn.setAttribute('aria-pressed', String(torchOn));
+        torchBtn.classList.toggle('active', torchOn);
+      } catch (err) {
+        showStatus('Could not toggle the flashlight: ' + (err.message || err), 'warn');
+      }
+    }
+
+    function isTelegramIOS() {
+      const iosDevice =
+        /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      return Boolean(tg && tg.initData && iosDevice);
+    }
+
+    function findBarcodeText(barcodes) {
+      const match = (barcodes || []).find((barcode) => String(barcode.rawValue || barcode.text || '').trim());
+      if (!match) return null;
+      return {
+        text: String(match.rawValue || match.text).trim(),
+        format: String(match.format || match.symbology || '')
+      };
+    }
+
+    async function decodeLiveCanvas(imageData) {
+      if (!nativeDetectorUnavailable && typeof window.BarcodeDetector === 'function') {
+        try {
+          if (!barcodeDetector) {
+            barcodeDetector = new window.BarcodeDetector({
+              formats: ['code_128', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_39', 'itf', 'qr_code']
+            });
+          }
+          const nativeResult = findBarcodeText(await barcodeDetector.detect(liveCanvas));
+          if (nativeResult) return nativeResult;
+        } catch (_) {
+          barcodeDetector = null;
+          nativeDetectorUnavailable = true;
+        }
+      }
+
+      if (!window.ZXingWASM || typeof window.ZXingWASM.readBarcodes !== 'function') {
+        throw new Error('ZXing barcode decoder is unavailable.');
+      }
+      const results = await window.ZXingWASM.readBarcodes(imageData, {
+        formats: ['Code128', 'EAN13', 'EAN8', 'UPCA', 'UPCE', 'Code39', 'ITF', 'QRCode'],
+        tryHarder: true,
+        tryRotate: true,
+        tryInvert: true,
+        tryDownscale: true,
+        maxNumberOfSymbols: 1
+      });
+      const result = (results || []).find((barcode) => String(barcode.text || '').trim());
+      return result
+        ? { text: String(result.text).trim(), format: String(result.format || '') }
+        : null;
+    }
+
+    function acceptLiveBarcode(barcode) {
+      if (!barcode || !barcode.text || lockCandidate && lockCandidate.locked) return;
+      const isQrCode = /qr/i.test(barcode.format);
+      const now = performance.now();
+      if (isQrCode) {
+        lockCandidate = { text: barcode.text, locked: true };
+      } else if (lockCandidate && lockCandidate.text === barcode.text && now - lockCandidate.lastSeen <= 500) {
+        lockCandidate.count += 1;
+        lockCandidate.lastSeen = now;
+        if (lockCandidate.count < 2) return;
+        lockCandidate.locked = true;
+      } else {
+        lockCandidate = { text: barcode.text, count: 1, lastSeen: now, locked: false };
+        return;
+      }
+
+      cameraFrame.classList.add('locked');
+      window.setTimeout(() => onBarcodeScanned(barcode.text), 120);
+    }
+
+    function runLiveScanLoop() {
+      const tick = async (now) => {
+        if (!cameraTrack) return;
+        scanLoopId = requestAnimationFrame(tick);
+        if (isDecodingFrame || now - lastFrameScanAt < 60 || liveVideo.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+
+        const videoWidth = liveVideo.videoWidth;
+        const videoHeight = liveVideo.videoHeight;
+        if (!videoWidth || !videoHeight || !liveContext) return;
+
+        lastFrameScanAt = now;
+        isDecodingFrame = true;
+        try {
+          const cropWidth = videoWidth * 0.86;
+          const cropHeight = videoHeight * 0.36;
+          const sourceX = (videoWidth - cropWidth) / 2;
+          const sourceY = (videoHeight - cropHeight) / 2;
+          const scale = Math.min(1, 960 / cropWidth);
+          liveCanvas.width = Math.max(1, Math.round(cropWidth * scale));
+          liveCanvas.height = Math.max(1, Math.round(cropHeight * scale));
+          liveContext.drawImage(
+            liveVideo,
+            sourceX, sourceY, cropWidth, cropHeight,
+            0, 0, liveCanvas.width, liveCanvas.height
+          );
+          const imageData = liveContext.getImageData(0, 0, liveCanvas.width, liveCanvas.height);
+          const barcode = await decodeLiveCanvas(imageData);
+          if (cameraTrack) acceptLiveBarcode(barcode);
+        } catch (err) {
+          showStatus('Scanner error: ' + (err.message || err), 'err');
+          await stopCamera();
+        } finally {
+          isDecodingFrame = false;
+        }
+      };
+      scanLoopId = requestAnimationFrame(tick);
+    }
+
     async function startCamera() {
       if (!empNameEl.value.trim()) {
         showStatus('Please type your name first.', 'err');
         empNameEl.focus();
         return;
       }
+      if (cameraStream || cameraStarting) return;
       if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-        showStatus('Camera is unavailable. Use "Scan Barcode Photo" below or type the code manually.', 'err');
+        photoScanBtn.classList.toggle('hidden', !isTelegramIOS());
+        showStatus(
+          isTelegramIOS()
+            ? 'Live camera is blocked in Telegram. Scan a photo or open this page in Safari.'
+            : 'Camera is unavailable. Type the barcode or open this page in a supported browser.',
+          'err'
+        );
         return;
       }
       hideStatus();
 
-      if (!scanner) {
-        scanner = new Html5Qrcode('reader', {
-          formatsToSupport: [
-            Html5QrcodeSupportedFormats.CODE_128,
-            Html5QrcodeSupportedFormats.EAN_13,
-            Html5QrcodeSupportedFormats.EAN_8,
-            Html5QrcodeSupportedFormats.UPC_A,
-            Html5QrcodeSupportedFormats.UPC_E,
-            Html5QrcodeSupportedFormats.CODE_39,
-            Html5QrcodeSupportedFormats.ITF,
-            Html5QrcodeSupportedFormats.QR_CODE
-          ]
-        });
-      }
-      if (scanner.isScanning) return;
-
-      startScanBtn.classList.add('hidden');
-      stopScanBtn.classList.remove('hidden');
-
-      const cameraConfig = {
-        fps: 10,
-        qrbox: (viewfinderWidth, viewfinderHeight) => ({
-          width: Math.min(Math.floor(viewfinderWidth * 0.94), 420),
-          height: Math.min(Math.floor(viewfinderHeight * 0.42), 130)
-        }),
-        aspectRatio: 2
+      const preferredConstraints = {
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+          frameRate: { ideal: 30 }
+        },
+        audio: false
       };
-
+      cameraStarting = true;
+      startScanBtn.disabled = true;
       try {
-        await scanner.start(
-          { facingMode: { ideal: 'environment' } },
-          cameraConfig,
-          onBarcodeScanned
-        );
-      } catch (err) {
-        let cameraError = err;
-        if (err && (err.name === 'OverconstrainedError' || err.name === 'NotFoundError')) {
+        try {
+          cameraStream = await navigator.mediaDevices.getUserMedia(preferredConstraints);
+        } catch (err) {
+          if (!err || !['OverconstrainedError', 'TypeError', 'NotSupportedError'].includes(err.name)) throw err;
           try {
-            if (scanner.isScanning) await scanner.stop();
-            const cameras = await Html5Qrcode.getCameras();
-            const backCamera =
-              cameras.slice().reverse().find((camera) => /back|rear|environment/i.test(camera.label)) ||
-              cameras[cameras.length - 1];
-            if (backCamera) {
-              await scanner.start(backCamera.id, cameraConfig, onBarcodeScanned);
-              return;
+            cameraStream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: 'environment' },
+              audio: false
+            });
+          } catch (fallbackError) {
+            if (
+              !fallbackError ||
+              !['OverconstrainedError', 'TypeError', 'NotSupportedError'].includes(fallbackError.name)
+            ) {
+              throw fallbackError;
             }
-          } catch (fallbackErr) {
-            cameraError = fallbackErr;
+            cameraStream = await navigator.mediaDevices.getUserMedia({
+              video: { facingMode: { exact: 'environment' } },
+              audio: false
+            });
           }
         }
 
-        try {
-          if (scanner && scanner.isScanning) await scanner.stop();
-        } catch (_) {}
-        try {
-          if (scanner) await scanner.clear();
-        } catch (_) {}
-        scanner = null;
+        cameraTrack = cameraStream.getVideoTracks()[0];
+        liveVideo.srcObject = cameraStream;
+        await liveVideo.play();
+        readerEl.classList.remove('hidden');
+        startScanBtn.classList.add('hidden');
+        stopScanBtn.classList.remove('hidden');
+        photoScanBtn.classList.add('hidden');
+        torchOn = false;
+        torchBtn.setAttribute('aria-pressed', 'false');
+        torchBtn.classList.remove('active');
 
-        const errorText = [cameraError && cameraError.name, cameraError && cameraError.message, cameraError]
-          .filter(Boolean)
-          .join(' ');
-        if (/NotAllowedError|PermissionDeniedError|denied|not allowed/i.test(errorText)) {
-          showStatus(
-            'Camera blocked. Use "📸 Take Photo of Barcode" or "🌐 Open in Safari (Live Camera)" below.\n' +
-              'កាមេរ៉ាត្រូវបានបិទ។ សូមប្រើ "📸 Take Photo of Barcode" ឬ "🌐 Open in Safari (Live Camera)" ខាងក្រោម។',
-            'err'
-          );
-        } else {
-          showStatus('Camera error: ' + cameraError, 'err');
+        let capabilities = {};
+        try {
+          if (cameraTrack.getCapabilities) capabilities = cameraTrack.getCapabilities();
+        } catch (_) {}
+        const zoomCapability = capabilities.zoom;
+        zoomControls.classList.toggle('hidden', !zoomCapability);
+        if (zoomCapability) {
+          await applyCameraZoom(Math.min(1.8, Number(zoomCapability.max) || 1.8));
         }
+        torchBtn.classList.toggle('hidden', !capabilities.torch);
+        if (capabilities.focusMode && capabilities.focusMode.includes('continuous')) {
+          try {
+            await cameraTrack.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+          } catch (_) {}
+        }
+        lockCandidate = null;
+        cameraFrame.classList.remove('locked');
+        runLiveScanLoop();
+      } catch (err) {
+        if (cameraStream) cameraStream.getTracks().forEach((track) => track.stop());
+        cameraStream = null;
+        cameraTrack = null;
+        liveVideo.srcObject = null;
         startScanBtn.classList.remove('hidden');
         stopScanBtn.classList.add('hidden');
+        readerEl.classList.add('hidden');
+        const denied = /NotAllowedError|PermissionDeniedError|denied|not allowed/i.test(
+          [err && err.name, err && err.message].filter(Boolean).join(' ')
+        );
+        photoScanBtn.classList.toggle('hidden', !(denied && isTelegramIOS()));
+        showStatus(
+          denied
+            ? (isTelegramIOS()
+              ? 'Camera permission is blocked in Telegram. Scan a photo or open this page in Safari.'
+              : 'Camera permission was denied. Allow camera access or type the barcode manually.')
+            : 'Camera error: ' + (err.message || err),
+          'err'
+        );
+      } finally {
+        cameraStarting = false;
+        startScanBtn.disabled = false;
       }
     }
 
     async function stopCamera() {
-      if (scanner && scanner.isScanning) {
-        try {
-          await scanner.stop();
-        } catch (_) {}
-      }
+      if (scanLoopId) cancelAnimationFrame(scanLoopId);
+      scanLoopId = 0;
+      const stream = cameraStream;
+      cameraStream = null;
+      cameraTrack = null;
+      if (stream) stream.getTracks().forEach((track) => track.stop());
+      liveVideo.srcObject = null;
+      readerEl.classList.add('hidden');
       startScanBtn.classList.remove('hidden');
       stopScanBtn.classList.add('hidden');
+      zoomControls.classList.add('hidden');
+      torchBtn.classList.add('hidden');
+      torchOn = false;
+      lockCandidate = null;
+      cameraFrame.classList.remove('locked');
     }
 
     async function scanBarcodePhoto() {
@@ -1359,28 +1694,20 @@
       });
     }
 
-    async function decodeHtml5Canvas(canvas, fileName) {
-      let scannerForFile = null;
-      try {
-        const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.92));
-        if (!blob) return '';
-        const blobFile = new File([blob], fileName || 'barcode-photo.jpg', {
-          type: blob.type || 'image/jpeg',
-          lastModified: Date.now()
-        });
-        scannerForFile = new Html5Qrcode('fileScanReader');
-        fileScanner = scannerForFile;
-        return String(await scannerForFile.scanFile(blobFile, false) || '').trim();
-      } catch (_) {
-        return '';
-      } finally {
-        if (scannerForFile) {
-          try {
-            await scannerForFile.clear();
-          } catch (_) {}
-        }
-        if (fileScanner === scannerForFile) fileScanner = null;
-      }
+    async function decodeZxingCanvas(canvas) {
+      if (!window.ZXingWASM || typeof window.ZXingWASM.readBarcodes !== 'function') return '';
+      const imageData = canvas.getContext('2d', { willReadFrequently: true })
+        .getImageData(0, 0, canvas.width, canvas.height);
+      const results = await window.ZXingWASM.readBarcodes(imageData, {
+        formats: ['Code128', 'EAN13', 'EAN8', 'UPCA', 'UPCE', 'Code39', 'ITF', 'QRCode'],
+        tryHarder: true,
+        tryRotate: true,
+        tryInvert: true,
+        tryDownscale: true,
+        maxNumberOfSymbols: 1
+      });
+      const result = (results || []).find((barcode) => String(barcode.text || '').trim());
+      return result ? String(result.text).trim() : '';
     }
 
     async function decodeBarcodeFromFile(file) {
@@ -1467,7 +1794,7 @@
         ];
         for (const options of variants) {
           const variantCanvas = renderVariant(resizedCanvas, options);
-          const decoded = await decodeHtml5Canvas(variantCanvas, file.name);
+          const decoded = await decodeZxingCanvas(variantCanvas);
           if (decoded) return decoded;
         }
         return '';
@@ -1487,12 +1814,6 @@
 
       try {
         await stopCamera();
-        if (scanner) {
-          try {
-            await scanner.clear();
-          } catch (_) {}
-          scanner = null;
-        }
         const decodedText = await decodeBarcodeFromFile(file);
         if (decodedText) {
           await lookupBarcode(decodedText);
@@ -1502,9 +1823,9 @@
             'warn'
           );
         }
-      } catch (_) {
+      } catch (err) {
         showStatus(
-          'Could not read this photo. Retake a sharper, closer photo or type the code manually.',
+          'Could not read this photo: ' + (err.message || err) + '. Retake a sharper photo or type the code manually.',
           'warn'
         );
       } finally {
@@ -1576,6 +1897,7 @@
 
       const branchName = branchEl.options[branchEl.selectedIndex].text;
       const empName = empNameEl.value.trim();
+      let shouldAutoResume = false;
       setBusy(true);
       showStatus(forceConfirm ? 'Saving confirmed variance...' : 'Checking stock...', 'warn');
 
@@ -1623,11 +1945,27 @@
         } else {
           showStatus('Variance saved for End Session list: ' + finishedName, 'warn');
         }
+        shouldAutoResume = autoScanNext;
       } catch (err) {
         recountModal.classList.add('hidden');
         showStatus('Connection failed: ' + err.message, 'err');
       } finally {
         setBusy(false);
+        if (shouldAutoResume) {
+          window.clearTimeout(autoResumeTimer);
+          autoResumeTimer = window.setTimeout(() => {
+            if (
+              autoScanNext &&
+              !isBusy &&
+              !currentItem &&
+              !scanSection.classList.contains('hidden') &&
+              countSection.classList.contains('hidden') &&
+              summarySection.classList.contains('hidden')
+            ) {
+              startCamera();
+            }
+          }, 700);
+        }
       }
     }
 
@@ -1846,6 +2184,12 @@
 
     startScanBtn.addEventListener('click', startCamera);
     stopScanBtn.addEventListener('click', stopCamera);
+    autoScanBtn.addEventListener('click', () => setAutoScanNext(!autoScanNext));
+    zoomControls.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-zoom]');
+      if (button) applyCameraZoom(button.dataset.zoom);
+    });
+    torchBtn.addEventListener('click', toggleTorch);
     photoScanBtn.addEventListener('click', scanBarcodePhoto);
     openBrowserBtn.addEventListener('click', openInBrowser);
     barcodePhotoInput.addEventListener('change', scanBarcodePhotoFile);
