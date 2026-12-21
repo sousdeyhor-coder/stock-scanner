@@ -97,6 +97,20 @@
       text-transform: uppercase;
     }
 
+    .store-badge {
+      display: inline-block;
+      margin-left: 5px;
+      padding: 2px 6px;
+      border: 1px solid var(--app-border);
+      border-radius: 999px;
+      color: var(--app-hint);
+      font-size: 9px;
+      font-weight: 650;
+      letter-spacing: 0.02em;
+      text-transform: none;
+      vertical-align: 1px;
+    }
+
     .section-eyebrow {
       margin-bottom: 5px;
       color: var(--app-hint);
@@ -732,7 +746,7 @@
       </div>
       <div class="brand-copy">
         <h1 class="brand-title">Stock Check</h1>
-        <div class="brand-subtitle">HangPopok Scanner</div>
+        <div class="brand-subtitle">HangPopok Scanner <span id="storeBadge" class="store-badge"></span></div>
       </div>
     </header>
 
@@ -884,9 +898,27 @@
 
   <script>
     // =====================================================
-    // 1. PASTE YOUR EXISTING APPS SCRIPT /exec URL BELOW
+    // 1. STORE CONFIGURATION
     // =====================================================
-    const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbw9CwRhLGvGlw96Tw_T2rOLMKTjehALOpChZdUaYkmhdHPvVS-mlKylJL0dMuV2GcX2/exec';
+    const STORES = {
+      store1: {
+        label: 'Store 1',
+        url: 'https://script.google.com/macros/s/AKfycbw9CwRhLGvGlw96Tw_T2rOLMKTjehALOpChZdUaYkmhdHPvVS-mlKylJL0dMuV2GcX2/exec',
+        defaultBranch: 'MS store'
+      },
+      store2: {
+        label: 'Store 2',
+        url: 'https://script.google.com/macros/s/AKfycbyIN95tiYU2zuc5WWwBY1kRqBfBqqFjjzLjxYGHwBclpTjafiPNqMTMcg1WvH_WsNnG/exec',
+        defaultBranch: 'Store 2'
+      }
+    };
+    const queryParams = new URLSearchParams(window.location.search);
+    const requestedStoreKey = (queryParams.get('store') || 'store1').toLowerCase();
+    const storeKey = Object.prototype.hasOwnProperty.call(STORES, requestedStoreKey)
+      ? requestedStoreKey
+      : 'store1';
+    const activeStore = STORES[storeKey];
+    const APPS_SCRIPT_URL = activeStore.url;
     try {
       if (window.ZXingWASM && typeof window.ZXingWASM.prepareZXingModule === 'function') {
         const wasmWarmup = window.ZXingWASM.prepareZXingModule({ fireImmediately: true });
@@ -899,9 +931,12 @@
       // Add more branches later once you have their numeric outletId:
       // { name: 'Branch 2', outletId: 12345 }
     ];
+    if (!BRANCHES.some((branch) => branch.name === activeStore.defaultBranch)) {
+      BRANCHES.push({ name: activeStore.defaultBranch, outletId: null });
+    }
     // =====================================================
 
-    const SESSION_KEY = 'stock_activeSession_v1';
+    const SESSION_KEY = 'stock_activeSession_v1_' + storeKey;
 
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) {
@@ -909,19 +944,20 @@
       tg.expand();
     }
 
-    const queryParams = new URLSearchParams(window.location.search);
     const queryName = (queryParams.get('name') || '').trim();
     const queryBranch = (queryParams.get('branch') || '').trim();
+    const queryGroup = (queryParams.get('group') || '').trim();
     const queryTelegramUserId = (queryParams.get('tgid') || '').trim();
 
     const telegramUserId =
       queryTelegramUserId ||
       (tg && tg.initDataUnsafe && tg.initDataUnsafe.user
         ? String(tg.initDataUnsafe.user.id)
-        : 'GroupUser');
+        : 'HRApp_' + storeKey);
 
     const branchEl = document.getElementById('branch');
     const empNameEl = document.getElementById('empName');
+    document.getElementById('storeBadge').textContent = activeStore.label;
     const statusBox = document.getElementById('statusBox');
     const scanSection = document.getElementById('scanSection');
     const sessionCard = document.getElementById('sessionCard');
@@ -970,7 +1006,10 @@
 
     if (!tg || !tg.initData) openBrowserBtn.classList.add('hidden');
 
-    BRANCHES.forEach((b) => {
+    const orderedBranches = BRANCHES.slice().sort((a, b) =>
+      Number(b.name === activeStore.defaultBranch) - Number(a.name === activeStore.defaultBranch)
+    );
+    orderedBranches.forEach((b) => {
       const opt = document.createElement('option');
       opt.value = b.outletId === null ? '' : String(b.outletId);
       opt.textContent = b.name;
@@ -981,19 +1020,25 @@
     if (queryName) localStorage.setItem('stock_empName', queryName);
     const savedBranch = localStorage.getItem('stock_branchId');
     if (queryBranch) {
-      let matched = false;
+      let matchedIndex = -1;
       for (let i = 0; i < branchEl.options.length; i++) {
         if (
           branchEl.options[i].text === queryBranch ||
           branchEl.options[i].value === queryBranch
         ) {
-          branchEl.selectedIndex = i;
-          localStorage.setItem('stock_branchId', branchEl.options[i].value);
-          matched = true;
+          matchedIndex = i;
           break;
         }
       }
-      if (!matched) branchEl.value = savedBranch !== null ? savedBranch : branchEl.value;
+      if (matchedIndex === -1) {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = queryBranch;
+        branchEl.appendChild(option);
+        matchedIndex = branchEl.options.length - 1;
+      }
+      branchEl.selectedIndex = matchedIndex;
+      localStorage.setItem('stock_branchId', branchEl.options[matchedIndex].value);
     } else if (savedBranch !== null) {
       branchEl.value = savedBranch;
     }
@@ -1028,7 +1073,7 @@
     let attemptNumber = 1;
     let isBusy = false;
     let lastSummaryData = null;
-    let currentProductGroup = '';
+    let currentProductGroup = queryGroup;
     let allStaffNames = [];
     let hardwareScanBuffer = '';
     let lastHardwareScanCharAt = 0;
@@ -1590,9 +1635,11 @@
 
     function openInBrowser() {
       const params = new URLSearchParams();
+      params.set('store', storeKey);
       if (empNameEl.value.trim()) params.set('name', empNameEl.value.trim());
       const selectedBranch = branchEl.options[branchEl.selectedIndex];
       if (selectedBranch) params.set('branch', selectedBranch.text);
+      if (currentProductGroup) params.set('group', currentProductGroup);
       if (telegramUserId && telegramUserId !== 'GroupUser') params.set('tgid', telegramUserId);
 
       const url = window.location.origin + window.location.pathname + '?' + params.toString();
@@ -2002,8 +2049,9 @@
       } else if (!data.showListToStaff) {
         const msg = document.createElement('div');
         msg.className = 'status warn';
-        msg.textContent =
-          data.adjustmentCount + ' item(s) need readjustment. Full list sent to Managers Telegram group.';
+        msg.textContent = data.telegramEnabled === false
+          ? data.adjustmentCount + ' item(s) need readjustment. Sent to Retail HR → Pending Adjustments.'
+          : data.adjustmentCount + ' item(s) need readjustment. Full list sent to Managers Telegram group.';
         summaryList.appendChild(msg);
         summaryCopyTools.classList.add('hidden');
       } else {
@@ -2061,9 +2109,15 @@
       summarySection.classList.remove('hidden');
 
       const alertErrors = Array.isArray(data.alertErrors) ? data.alertErrors.map(String) : [];
-      if (data.managerNotified && alertErrors.length === 0) {
-        showStatus('Session ended & readjustment list sent to Managers group.', 'ok');
-      } else {
+      if (data.telegramEnabled === false) {
+        const savedMessage = data.adjustmentCount > 0
+          ? 'Session saved — ' + data.adjustmentCount + ' item(s) sent to Retail HR → Pending Adjustments.'
+          : 'Session saved — all items matched POS. No adjustments needed.';
+        showStatus(savedMessage, 'ok');
+      } else if (
+        data.telegramEnabled === true &&
+        (!data.managerNotified || alertErrors.length > 0)
+      ) {
         const alertMessage = alertErrors.length
           ? ' Telegram error: ' + alertErrors.join('; ')
           : ' Telegram Managers alert could not be sent (check Script Properties).';
@@ -2072,6 +2126,10 @@
         alertBanner.className = 'status warn';
         alertBanner.textContent = 'Telegram alert warning:' + alertMessage;
         summaryList.prepend(alertBanner);
+      } else if (data.telegramEnabled === true) {
+        showStatus('Session ended & readjustment list sent to Managers group.', 'ok');
+      } else {
+        showStatus('Session saved.', 'ok');
       }
     }
 
@@ -2254,6 +2312,7 @@
 
     renderSessionBar();
     renderStaffChips();
+    setCurrentProductGroup(queryGroup);
     loadTodaysSchedule();
   </script>
 </body>
