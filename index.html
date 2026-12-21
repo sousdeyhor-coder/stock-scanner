@@ -772,6 +772,9 @@
       </div>
     </header>
 
+  <div id="authNotice" class="card hidden" role="alert"></div>
+  <div id="authLockPill" class="group-chip hidden" aria-label="Signed-in staff"></div>
+
   <!-- Staff & Branch Setup -->
   <div class="card setup-card">
     <label for="branch">Branch</label>
@@ -809,7 +812,7 @@
           </div>
           <div class="camera-control-group">
             <button id="torchBtn" type="button" class="hidden" aria-label="Toggle flashlight" aria-pressed="false">🔦</button>
-            <button id="autoScanBtn" type="button" class="auto-scan" aria-pressed="true">⚡ Auto-Scan Next</button>
+            <button id="autoScanBtn" type="button" class="auto-scan" aria-pressed="false">⚡ Auto-Scan Next</button>
           </div>
         </div>
       </div>
@@ -843,8 +846,9 @@
     </button>
   </div>
 
-  <div id="floorStageCard" class="card hidden">
+  <div id="floorSummarySection" class="card hidden">
     <h3 class="summary-heading">Floor Counts</h3>
+    <div id="floorPendingBanner" class="status warn hidden">Floor counts are staged locally and have not yet been merged.</div>
     <div id="floorStageMeta" class="summary-meta"></div>
     <div id="floorStageList"></div>
     <button id="floorVerifyStartBtn" type="button" class="success">Blind Verify &amp; Merge</button>
@@ -862,6 +866,7 @@
     <div class="section-eyebrow">Scanned Item</div>
     <div id="itemName" class="item-title"></div>
     <div id="itemCode" class="item-code"></div>
+    <div id="countedTodayNotice" class="status warn hidden"></div>
 
     <div id="standardCountPanel">
     <label for="qtyInput">Counted Quantity</label>
@@ -898,11 +903,12 @@
       <label for="sealedBoxes">Sealed Boxes</label>
       <input id="sealedBoxes" type="number" inputmode="numeric" min="0" step="1" value="0" />
       <label for="unitsPerBox">Units per Box</label>
-      <input id="unitsPerBox" type="number" inputmode="numeric" min="1" step="1" value="1" />
+      <input id="unitsPerBox" type="number" inputmode="numeric" min="0" step="1" value="1" />
       <label for="looseUnits">Loose Units</label>
       <input id="looseUnits" type="number" inputmode="numeric" min="0" step="1" value="0" />
       <div id="floorCalculatedTotal" class="floor-total">Total: 0 units</div>
       <button id="stageFloorCountBtn" type="button">Stage Floor Count</button>
+      <button id="zeroFloorCountBtn" type="button" class="secondary">0 on this floor</button>
     </div>
 
     <button id="cancelItemBtn" type="button" class="secondary">Cancel / Scan Another</button>
@@ -989,6 +995,52 @@
     const storeKey = Object.prototype.hasOwnProperty.call(STORES, requestedStoreKey)
       ? requestedStoreKey
       : 'store1';
+    const currentToken = (queryParams.get('token') || '').trim();
+    const queryMode = (queryParams.get('mode') || '').trim().toLowerCase();
+    const queryFloor = (queryParams.get('floor') || '').trim().toLowerCase();
+    let authPayload = null;
+    try {
+      const tokenParts = currentToken.split('.');
+      if (tokenParts.length !== 3 || !tokenParts[1] || !tokenParts[2]) {
+        throw new Error('Malformed token');
+      }
+      if (!tokenParts.every((part) => /^[A-Za-z0-9_-]+$/.test(part))) {
+        throw new Error('Malformed token encoding');
+      }
+      const decodeTokenSegment = (segment) => {
+        const base64 = segment.replace(/-/g, '+').replace(/_/g, '/');
+        const binary = atob(base64 + '='.repeat((4 - base64.length % 4) % 4));
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index++) {
+          bytes[index] = binary.charCodeAt(index);
+        }
+        return new TextDecoder('utf-8').decode(bytes);
+      };
+      const tokenHeader = JSON.parse(decodeTokenSegment(tokenParts[0]));
+      if (!tokenHeader || typeof tokenHeader.alg !== 'string' || tokenHeader.alg.toLowerCase() === 'none') {
+        throw new Error('Unsigned token');
+      }
+      const payload = JSON.parse(decodeTokenSegment(tokenParts[1]));
+      const expirationMs = Number(payload && payload.exp) < 1000000000000
+        ? Number(payload && payload.exp) * 1000
+        : Number(payload && payload.exp);
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        !Number.isFinite(expirationMs) ||
+        expirationMs <= Date.now() ||
+        typeof payload.branch !== 'string' ||
+        !payload.branch.trim() ||
+        typeof payload.empName !== 'string' ||
+        !payload.empName.trim()
+      ) {
+        throw new Error('Invalid or expired token');
+      }
+      authPayload = payload;
+    } catch (_) {
+      authPayload = null;
+    }
+    const isAuthenticated = Boolean(authPayload);
     const activeStore = STORES[storeKey];
     const APPS_SCRIPT_URL = activeStore.url;
     try {
@@ -1008,10 +1060,6 @@
     }
     // =====================================================
 
-    const SESSION_KEY = 'stock_activeSession_v1_' + storeKey;
-    const FLOOR_STAGING_KEY = 'stock_floorStaging_v1_' + storeKey;
-    const FLOOR_MODE_KEY = 'stock_floorMode_v1_' + storeKey;
-
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) {
       tg.ready();
@@ -1022,6 +1070,16 @@
     const queryBranch = (queryParams.get('branch') || '').trim();
     const queryGroup = (queryParams.get('group') || '').trim();
     const queryTelegramUserId = (queryParams.get('tgid') || '').trim();
+    const normalizedKeyPart = (value) => encodeURIComponent(
+      String(value || '').normalize('NFKC').trim().toLowerCase().replace(/\s+/g, '-')
+    );
+    const activeBranchName = isAuthenticated ? authPayload.branch.trim() : '';
+    const activeEmployeeName = isAuthenticated ? authPayload.empName.trim() : '';
+    const sessionScope = storeKey + '_' + normalizedKeyPart(activeBranchName) + '_' +
+      normalizedKeyPart(activeEmployeeName);
+    const SESSION_KEY = 'stock_activeSession_v1_' + sessionScope;
+    const FLOOR_STAGING_KEY = 'stock_floorStaging_v1_' + sessionScope;
+    const FLOOR_MODE_KEY = 'stock_floorMode_v1_' + sessionScope;
 
     const telegramUserId =
       queryTelegramUserId ||
@@ -1032,6 +1090,8 @@
     const branchEl = document.getElementById('branch');
     const empNameEl = document.getElementById('empName');
     document.getElementById('storeBadge').textContent = activeStore.label;
+    const authNotice = document.getElementById('authNotice');
+    const authLockPill = document.getElementById('authLockPill');
     const statusBox = document.getElementById('statusBox');
     const scanSection = document.getElementById('scanSection');
     const sessionCard = document.getElementById('sessionCard');
@@ -1079,7 +1139,10 @@
     const activeGroupChip = document.getElementById('activeGroupChip');
     const floorModeToggle = document.getElementById('floorModeToggle');
     const floorModeHint = document.getElementById('floorModeHint');
-    const floorStageCard = document.getElementById('floorStageCard');
+    const floorStageCard = document.getElementById('floorSummarySection');
+    const floorPendingBanner = document.getElementById('floorPendingBanner');
+    const countedTodayNotice = document.getElementById('countedTodayNotice');
+    const zeroFloorCountBtn = document.getElementById('zeroFloorCountBtn');
     const floorStageMeta = document.getElementById('floorStageMeta');
     const floorStageList = document.getElementById('floorStageList');
     const floorVerifyStartBtn = document.getElementById('floorVerifyStartBtn');
@@ -1111,45 +1174,38 @@
     );
     orderedBranches.forEach((b) => {
       const opt = document.createElement('option');
-      opt.value = b.outletId === null ? '' : String(b.outletId);
+      opt.value = b.name;
       opt.textContent = b.name;
       branchEl.appendChild(opt);
     });
 
-    empNameEl.value = queryName || localStorage.getItem('stock_empName') || '';
-    if (queryName) localStorage.setItem('stock_empName', queryName);
-    const savedBranch = localStorage.getItem('stock_branchId');
-    if (queryBranch) {
-      let matchedIndex = -1;
-      for (let i = 0; i < branchEl.options.length; i++) {
-        if (
-          branchEl.options[i].text === queryBranch ||
-          branchEl.options[i].value === queryBranch
-        ) {
-          matchedIndex = i;
-          break;
-        }
-      }
-      if (matchedIndex === -1) {
-        const option = document.createElement('option');
-        option.value = '';
-        option.textContent = queryBranch;
-        branchEl.appendChild(option);
-        matchedIndex = branchEl.options.length - 1;
-      }
-      branchEl.selectedIndex = matchedIndex;
-      localStorage.setItem('stock_branchId', branchEl.options[matchedIndex].value);
-    } else if (savedBranch !== null) {
-      branchEl.value = savedBranch;
+    const authBranchMatch = isAuthenticated
+      ? orderedBranches.some((branch) => branch.name === activeBranchName)
+      : false;
+    if (isAuthenticated && !authBranchMatch) {
+      const option = document.createElement('option');
+      option.value = activeBranchName;
+      option.textContent = activeBranchName;
+      branchEl.appendChild(option);
     }
-
-    empNameEl.addEventListener('input', () => {
-      localStorage.setItem('stock_empName', empNameEl.value);
-    });
-    branchEl.addEventListener('change', () => {
-      localStorage.setItem('stock_branchId', branchEl.value);
-      loadTodaysSchedule();
-    });
+    if (isAuthenticated) {
+      branchEl.value = activeBranchName;
+      empNameEl.value = activeEmployeeName;
+      branchEl.disabled = true;
+      empNameEl.readOnly = true;
+      staffChips.classList.add('hidden');
+      authLockPill.textContent = '🔒 ' + activeBranchName + ' • ' + activeEmployeeName;
+      authLockPill.classList.remove('hidden');
+    } else {
+      empNameEl.value = queryName || '';
+      branchEl.disabled = true;
+      empNameEl.disabled = true;
+      staffChips.classList.add('hidden');
+    }
+    const queryBranchOption = queryBranch && Array.from(branchEl.options)
+      .find((option) => option.text === queryBranch || option.value === queryBranch);
+    if (!isAuthenticated && queryBranchOption) branchEl.value = queryBranchOption.value;
+    if (queryFloor === 'upstairs' || queryFloor === 'downstairs') floorLocationEl.value = queryFloor;
 
     let cameraStream = null;
     let cameraTrack = null;
@@ -1163,21 +1219,22 @@
     let torchOn = false;
     let cameraZoom = 1;
     let autoResumeTimer = 0;
-    let autoScanNext = true;
+    let autoScanNext = false;
     try {
-      autoScanNext = localStorage.getItem('stock_autoScanNext') !== 'false';
+      autoScanNext = localStorage.getItem('stock_autoScanNext') === 'true';
     } catch (_) {}
     const liveCanvas = document.createElement('canvas');
     const liveContext = liveCanvas.getContext('2d', { willReadFrequently: true });
     let currentItem = null;
     let attemptNumber = 1;
     let isBusy = false;
+    let authBlocked = !isAuthenticated;
     let lastSummaryData = null;
     let currentProductGroup = queryGroup;
     let floorStaging = loadFloorStaging();
-    let floorMode = false;
+    let floorMode = queryMode === 'floor';
     try {
-      floorMode = localStorage.getItem(FLOOR_MODE_KEY) === 'true';
+      floorMode = floorMode || localStorage.getItem(FLOOR_MODE_KEY) === 'true';
     } catch (_) {}
     floorMode = floorMode || Object.keys(floorStaging.items).length > 0;
     let pendingFloorStage = null;
@@ -1185,6 +1242,10 @@
     let floorMergeIndex = -1;
     let floorMergeEntry = null;
     let floorPersistenceFailed = false;
+    let pendingCountQty = null;
+    let pendingSubmitRequestId = null;
+    let pendingSubmitForceConfirm = false;
+    let pendingEndRequestId = null;
     let allStaffNames = [];
     let hardwareScanBuffer = '';
     let lastHardwareScanCharAt = 0;
@@ -1212,8 +1273,8 @@
           };
         });
         return {
-          employeeName: String(parsed.employeeName || ''),
-          branchName: String(parsed.branchName || ''),
+          employeeName: isAuthenticated ? activeEmployeeName : String(parsed.employeeName || ''),
+          branchName: isAuthenticated ? activeBranchName : String(parsed.branchName || ''),
           items: items
         };
       } catch (_) {
@@ -1250,7 +1311,7 @@
       }
       if (optionIndex === -1) {
         const option = document.createElement('option');
-        option.value = '';
+        option.value = name;
         option.textContent = name;
         branchEl.appendChild(option);
         optionIndex = branchEl.options.length - 1;
@@ -1272,6 +1333,10 @@
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (!parsed || !parsed.startMs || !parsed.items) return null;
+        if (
+          isAuthenticated &&
+          (parsed.employeeName !== activeEmployeeName || parsed.branchName !== activeBranchName)
+        ) return null;
         return parsed;
       } catch (_) {
         return null;
@@ -1310,12 +1375,15 @@
         countSection.classList.contains('hidden') &&
         summarySection.classList.contains('hidden');
 
-      branchEl.disabled = count > 0 || stagedCount > 0;
-      empNameEl.disabled = count > 0 || stagedCount > 0;
+      branchEl.disabled = isAuthenticated || count > 0 || stagedCount > 0;
+      empNameEl.disabled = !isAuthenticated || count > 0 || stagedCount > 0;
+      if (isAuthenticated) empNameEl.readOnly = true;
 
       if (count > 0) {
-        if (empNameEl.value !== session.employeeName) empNameEl.value = session.employeeName;
-        selectBranchByName(session.branchName);
+        if (!isAuthenticated) {
+          if (empNameEl.value !== session.employeeName) empNameEl.value = session.employeeName;
+          selectBranchByName(session.branchName);
+        }
         sessionInfo.textContent =
           count + ' item(s) checked this session (Branch & name locked until session ends)';
         endSessionBtn.textContent = 'End Session (' + count + ' checked)';
@@ -1323,15 +1391,62 @@
       } else {
         sessionCard.classList.add('hidden');
         if (stagedCount > 0) {
-          if (floorStaging.employeeName) empNameEl.value = floorStaging.employeeName;
-          selectBranchByName(floorStaging.branchName);
+          if (!isAuthenticated) {
+            if (floorStaging.employeeName) empNameEl.value = floorStaging.employeeName;
+            selectBranchByName(floorStaging.branchName);
+          }
         }
       }
     }
 
     function showStatus(msg, type) {
+      if (authBlocked) return;
       statusBox.textContent = msg;
       statusBox.className = 'status ' + type;
+    }
+
+    function showAuthNotice(message) {
+      authBlocked = true;
+      void stopCamera();
+      authNotice.textContent = message;
+      authNotice.classList.remove('hidden');
+      scanSection.classList.add('hidden');
+      countSection.classList.add('hidden');
+      floorStageCard.classList.add('hidden');
+      floorVerifyCard.classList.add('hidden');
+      sessionCard.classList.add('hidden');
+      summarySection.classList.add('hidden');
+      document.getElementById('scheduleSection').classList.add('hidden');
+      document.querySelector('.setup-card').classList.add('hidden');
+      authLockPill.classList.add('hidden');
+      recountModal.classList.add('hidden');
+      endModal.classList.add('hidden');
+      statusBox.classList.add('hidden');
+    }
+
+    function getSelectedOutletId() {
+      const branchName = branchEl.value;
+      const branch = BRANCHES.find((entry) => entry.name === branchName);
+      return branch && branch.outletId !== null ? Number(branch.outletId) : null;
+    }
+
+    function renderAlreadyCountedNotice(res) {
+      if (res && res.alreadyCountedToday === true) {
+        const countedBy = String(res.countedBy || 'a staff member');
+        countedTodayNotice.textContent = 'This item was already counted today by ' + countedBy + '.';
+        countedTodayNotice.classList.remove('hidden');
+      } else {
+        countedTodayNotice.textContent = '';
+        countedTodayNotice.classList.add('hidden');
+      }
+    }
+
+    function createRequestId() {
+      if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+        return window.crypto.randomUUID();
+      }
+      return 'req-' + Date.now().toString(36) + '-' +
+        Math.random().toString(36).slice(2) + '-' + Math.random().toString(36).slice(2);
     }
 
     function hideStatus() {
@@ -1378,6 +1493,7 @@
     function renderFloorStage() {
       const items = Object.keys(floorStaging.items).map((key) => floorStaging.items[key]);
       floorStageCard.classList.toggle('hidden', items.length === 0);
+      floorPendingBanner.classList.toggle('hidden', items.length === 0);
       floorStageList.replaceChildren();
       if (!items.length) return;
 
@@ -1410,7 +1526,8 @@
       const unitsPerBox = Number(unitsPerBoxEl.value);
       const looseUnits = Number(looseUnitsEl.value);
       const valid = [boxes, unitsPerBox, looseUnits].every(Number.isSafeInteger) &&
-        boxes >= 0 && unitsPerBox > 0 && looseUnits >= 0;
+        boxes >= 0 && unitsPerBox >= 0 && looseUnits >= 0 &&
+        (boxes === 0 || unitsPerBox > 0);
       const total = valid ? boxes * unitsPerBox + looseUnits : NaN;
       floorCalculatedTotal.textContent = Number.isSafeInteger(total) && total >= 0
         ? 'Total: ' + total + ' units'
@@ -1471,7 +1588,7 @@
       if (!currentItem) return;
       const total = updateFloorTotal();
       if (!Number.isSafeInteger(total) || total < 0) {
-        showStatus('Use whole numbers; boxes and loose units must be 0 or more, and units per box must be at least 1.', 'err');
+        showStatus('Use whole numbers; boxes and loose units must be 0 or more. If boxes are sealed, units per box must be greater than 0.', 'err');
         return;
       }
       const barcode = String(currentItem.barcode || '').trim().toUpperCase();
@@ -1494,6 +1611,14 @@
         return;
       }
       finishFloorStage(false, false);
+    }
+
+    function stageZeroOnCurrentFloor() {
+      sealedBoxesEl.value = '0';
+      unitsPerBoxEl.value = '1';
+      looseUnitsEl.value = '0';
+      updateFloorTotal();
+      stageFloorCount();
     }
 
     function showFloorVerification() {
@@ -1563,8 +1688,9 @@
         const res = await callBackend({
           action: 'lookup',
           barcode: floorMergeEntry.barcode,
-          outletId: branchEl.value ? Number(branchEl.value) : null
+          outletId: getSelectedOutletId()
         });
+        renderAlreadyCountedNotice(res);
         if (!res.ok) {
           showStatus(res.error || 'Item not found; staged count was kept.', 'err');
           return;
@@ -1624,7 +1750,7 @@
         progress.textContent = (notes ? notes + ' · ' : '') + String(checked) + ' checked';
         row.appendChild(progress);
         row.addEventListener('click', () => {
-          if (staffName) {
+          if (staffName && !isAuthenticated) {
             empNameEl.value = staffName;
             localStorage.setItem('stock_empName', staffName);
             renderStaffChips();
@@ -1637,6 +1763,7 @@
     }
 
     async function loadTodaysSchedule() {
+      if (!isAuthenticated) return;
       const selectedBranch = branchEl.options[branchEl.selectedIndex];
       if (!selectedBranch) return;
       try {
@@ -1655,6 +1782,7 @@
     }
 
     function handleNumpadInput(value) {
+      if (qtyInputEl.readOnly || isBusy) return;
       const current = qtyInputEl.value;
       if (/^\d$/.test(value)) {
         qtyInputEl.value = current + value;
@@ -1713,6 +1841,7 @@
     function setBusy(busy) {
       isBusy = busy;
       submitQtyBtn.disabled = busy;
+      cancelItemBtn.disabled = busy || Boolean(pendingSubmitRequestId);
       recountYesBtn.disabled = busy;
       recountNoBtn.disabled = busy;
       manualLookupBtn.disabled = busy;
@@ -1721,25 +1850,44 @@
     }
 
     async function callBackend(payload) {
+      if (authBlocked || !isAuthenticated) {
+        throw new Error('Please open the scanner from the Retail HR app.');
+      }
       if (!APPS_SCRIPT_URL.startsWith('https://')) {
         throw new Error('Missing APPS_SCRIPT_URL');
       }
-      const res = await fetch(APPS_SCRIPT_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(payload)
-      });
-      const text = await res.text();
-      let data;
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 25000);
       try {
-        data = JSON.parse(text);
-      } catch (_) {
-        throw new Error('Server returned HTTP ' + res.status + ': ' + text.slice(0, 120));
+        const res = await fetch(APPS_SCRIPT_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ ...payload, authToken: currentToken }),
+          signal: controller.signal
+        });
+        const text = await res.text();
+        let data;
+        try {
+          data = JSON.parse(text);
+        } catch (_) {
+          throw new Error('Server returned HTTP ' + res.status + ': ' + text.slice(0, 120));
+        }
+        if (data && data.authError === true) {
+          showAuthNotice('Please reopen from Retail HR app.');
+          throw new Error('Authentication expired. Please reopen from Retail HR app.');
+        }
+        if (!res.ok) {
+          throw new Error(data.error || 'Server error (' + res.status + ')');
+        }
+        return data;
+      } catch (err) {
+        if (err.name === 'AbortError') {
+          throw new Error('Request timed out after 25 seconds. Retry to safely check the same request.');
+        }
+        throw err;
+      } finally {
+        window.clearTimeout(timeoutId);
       }
-      if (!res.ok) {
-        throw new Error(data.error || 'Server error (' + res.status + ')');
-      }
-      return data;
     }
 
     function setAutoScanNext(enabled) {
@@ -1898,6 +2046,10 @@
     }
 
     async function startCamera() {
+      if (!isAuthenticated || authBlocked) {
+        showAuthNotice('Please open the scanner from the Retail HR app.');
+        return;
+      }
       if (!empNameEl.value.trim()) {
         showStatus('Please type your name first.', 'err');
         empNameEl.focus();
@@ -2036,11 +2188,10 @@
     function openInBrowser() {
       const params = new URLSearchParams();
       params.set('store', storeKey);
-      if (empNameEl.value.trim()) params.set('name', empNameEl.value.trim());
-      const selectedBranch = branchEl.options[branchEl.selectedIndex];
-      if (selectedBranch) params.set('branch', selectedBranch.text);
+      params.set('token', currentToken);
+      if (floorMode) params.set('mode', 'floor');
+      params.set('floor', floorLocationEl.value);
       if (currentProductGroup) params.set('group', currentProductGroup);
-      if (telegramUserId && telegramUserId !== 'GroupUser') params.set('tgid', telegramUserId);
 
       const url = window.location.origin + window.location.pathname + '?' + params.toString();
       if (tg && typeof tg.openLink === 'function') {
@@ -2287,6 +2438,7 @@
     }
 
     async function lookupBarcode(barcode) {
+      if (authBlocked || !isAuthenticated) return;
       const cleanCode = String(barcode || '').trim();
       if (!cleanCode) return;
 
@@ -2303,7 +2455,7 @@
         const res = await callBackend({
           action: 'lookup',
           barcode: cleanCode,
-          outletId: branchEl.value ? Number(branchEl.value) : null
+          outletId: getSelectedOutletId()
         });
 
         if (!res.ok) {
@@ -2312,8 +2464,12 @@
         }
 
         hideStatus();
+        renderAlreadyCountedNotice(res);
         currentItem = res;
         attemptNumber = 1;
+        pendingCountQty = null;
+        pendingSubmitRequestId = null;
+        pendingSubmitForceConfirm = false;
         attemptBadgeEl.textContent = 'Attempt #1';
         itemNameEl.textContent = res.productName;
         itemCodeEl.textContent = 'Code / Barcode: ' + res.barcode;
@@ -2337,18 +2493,29 @@
     }
 
     async function submitCount(forceConfirm) {
-      if (isBusy || !currentItem) return;
+      if (isBusy || !currentItem || authBlocked) return;
 
-      const rawQty = qtyInputEl.value.trim();
+      if (pendingSubmitRequestId) forceConfirm = pendingSubmitForceConfirm;
+      const rawQty = pendingCountQty !== null
+        ? String(pendingCountQty)
+        : qtyInputEl.value.trim();
       if (rawQty === '' || isNaN(Number(rawQty)) || Number(rawQty) < 0) {
         recountModal.classList.add('hidden');
         showStatus('Please enter a valid quantity (0 or more).', 'err');
         qtyInputEl.focus();
         return;
       }
+      pendingCountQty = Number(rawQty);
+      if (!pendingSubmitRequestId) {
+        pendingSubmitRequestId = createRequestId();
+        pendingSubmitForceConfirm = forceConfirm;
+      }
+      qtyInputEl.readOnly = true;
 
-      const branchName = branchEl.options[branchEl.selectedIndex].text;
-      const empName = empNameEl.value.trim();
+      const branchName = isAuthenticated
+        ? activeBranchName
+        : branchEl.options[branchEl.selectedIndex].text;
+      const empName = isAuthenticated ? activeEmployeeName : empNameEl.value.trim();
       let shouldAutoResume = false;
       let continueFloorMerge = false;
       setBusy(true);
@@ -2359,22 +2526,35 @@
           action: 'submit',
           employeeName: empName,
           branchName: branchName,
-          outletId: branchEl.value ? Number(branchEl.value) : null,
+          outletId: getSelectedOutletId(),
           telegramUserId: telegramUserId,
           productGroup: currentProductGroup,
           barcode: currentItem.barcode,
-          countedQty: Number(rawQty),
+          countedQty: pendingCountQty,
           attemptNumber: attemptNumber,
-          forceConfirm: forceConfirm
+          forceConfirm: forceConfirm,
+          requestId: pendingSubmitRequestId
         });
 
         if (!res.ok) {
           recountModal.classList.add('hidden');
+          pendingCountQty = null;
+          pendingSubmitRequestId = null;
+          pendingSubmitForceConfirm = false;
+          qtyInputEl.readOnly = false;
           showStatus(res.error || 'Error saving count.', 'err');
           return;
         }
 
         if (res.status === 'mismatch') {
+          pendingCountQty = Number(rawQty);
+          pendingSubmitRequestId = null;
+          pendingSubmitForceConfirm = false;
+          qtyInputEl.value = String(pendingCountQty);
+          qtyInputEl.readOnly = true;
+          recountNoBtn.textContent = floorMergeEntry
+            ? 'Confirm [Combined] Count'
+            : 'No, Confirm My Count';
           hideStatus();
           recountModal.classList.remove('hidden');
           return;
@@ -2384,6 +2564,11 @@
         const finishedCode = currentItem.barcode;
         currentItem = null;
         recountModal.classList.add('hidden');
+        pendingCountQty = null;
+        pendingSubmitRequestId = null;
+        pendingSubmitForceConfirm = false;
+        qtyInputEl.readOnly = false;
+        recountNoBtn.textContent = 'No, Confirm My Count';
         countSection.classList.add('hidden');
         scanSection.classList.remove('hidden');
         qtyInputEl.blur();
@@ -2407,10 +2592,13 @@
           shouldAutoResume = autoScanNext && !floorMode;
         }
       } catch (err) {
-        recountModal.classList.add('hidden');
-        showStatus('Connection failed: ' + err.message, 'err');
+        if (!authBlocked) {
+          if (forceConfirm && pendingCountQty !== null) recountModal.classList.remove('hidden');
+          showStatus('Connection failed: ' + err.message + '. Retry to reuse this request safely.', 'err');
+        }
       } finally {
         setBusy(false);
+        cancelItemBtn.disabled = Boolean(pendingSubmitRequestId);
         if (continueFloorMerge) {
           window.setTimeout(showNextFloorVerification, 0);
         } else if (shouldAutoResume) {
@@ -2550,7 +2738,7 @@
 
     async function endSession() {
       const session = loadSession();
-      if (!session || !session.startMs || isBusy) return;
+      if (!session || !session.startMs || isBusy || authBlocked) return;
       endModal.classList.add('hidden');
       if (Object.keys(floorStaging.items).length > 0) {
         showStatus('Blind Verify & Merge all staged floor counts before ending the session.', 'warn');
@@ -2560,6 +2748,7 @@
       await stopCamera();
       setBusy(true);
       showStatus('Building readjustment list...', 'warn');
+      if (!pendingEndRequestId) pendingEndRequestId = createRequestId();
 
       try {
         const res = await callBackend({
@@ -2567,18 +2756,23 @@
           branchName: session.branchName,
           employeeName: session.employeeName,
           telegramUserId: telegramUserId,
-          sessionStartMs: session.startMs
+          sessionStartMs: session.startMs,
+          requestId: pendingEndRequestId
         });
 
         if (!res.ok) {
+          pendingEndRequestId = null;
           showStatus(res.error || 'Could not generate session summary.', 'err');
           return;
         }
 
+        pendingEndRequestId = null;
         saveSession(null);
         renderSummary(res);
       } catch (err) {
-        showStatus('Connection failed: ' + err.message, 'err');
+        if (!authBlocked) {
+          showStatus('Connection failed: ' + err.message + '. Retry to reuse this request safely.', 'err');
+        }
       } finally {
         setBusy(false);
       }
@@ -2677,6 +2871,7 @@
     });
 
     floorModeToggle.addEventListener('click', () => {
+      if (!isAuthenticated || authBlocked) return;
       if (isBusy || currentItem || floorMergeEntry) {
         showStatus('Finish the current item before changing Floor Mode.', 'warn');
         return;
@@ -2699,6 +2894,7 @@
       input.addEventListener('input', updateFloorTotal);
     });
     stageFloorCountBtn.addEventListener('click', stageFloorCount);
+    zeroFloorCountBtn.addEventListener('click', stageZeroOnCurrentFloor);
     floorDuplicateReplaceBtn.addEventListener('click', () => finishFloorStage(false));
     floorDuplicateAddBtn.addEventListener('click', () => finishFloorStage(true));
     floorDuplicateCancelBtn.addEventListener('click', () => {
@@ -2763,6 +2959,11 @@
 
     recountYesBtn.addEventListener('click', () => {
       attemptNumber += 1;
+      pendingCountQty = null;
+      pendingSubmitRequestId = null;
+      pendingSubmitForceConfirm = false;
+      qtyInputEl.readOnly = false;
+      recountNoBtn.textContent = 'No, Confirm My Count';
       attemptBadgeEl.textContent = 'Attempt #' + attemptNumber + ' (Recount)';
       recountModal.classList.add('hidden');
       qtyInputEl.value = '';
@@ -2796,6 +2997,9 @@
     updateFloorTotal();
     renderFloorStage();
     setCurrentProductGroup(queryGroup);
+    if (!isAuthenticated) {
+      showAuthNotice('Please open the scanner from the Retail HR app.');
+    }
     loadTodaysSchedule();
   </script>
 </body>
