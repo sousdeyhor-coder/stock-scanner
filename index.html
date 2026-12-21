@@ -623,6 +623,28 @@
       line-height: 1.5;
     }
 
+    .floor-item {
+      margin: 8px 0;
+      padding: 10px 12px;
+      border: 1px solid var(--app-border);
+      border-radius: 10px;
+      background: var(--app-bg);
+      font-size: 13px;
+    }
+
+    .floor-item strong { display: block; margin-bottom: 4px; }
+    .floor-item-meta { color: var(--app-hint); font-size: 12px; line-height: 1.45; }
+    .floor-total {
+      margin: 8px 0 12px;
+      padding: 10px;
+      border-radius: 10px;
+      background: rgba(37, 99, 235, 0.1);
+      color: var(--app-button);
+      font-size: 14px;
+      font-weight: 750;
+      text-align: center;
+    }
+
     .summary-meta {
       color: var(--app-hint);
       font-size: 12px;
@@ -759,6 +781,8 @@
     <input id="empName" type="text" placeholder="Type your name..." autocomplete="name" />
     <div id="staffChips" class="staff-chips" aria-label="Select your name"></div>
     <div id="activeGroupChip" class="group-chip hidden"></div>
+    <button id="floorModeToggle" type="button" class="secondary">Enable Model A Floor Mode</button>
+    <div id="floorModeHint" class="schedule-empty hidden">Stage counts by floor, then blind-verify and merge before submitting.</div>
   </div>
 
   <details id="scheduleSection" class="card">
@@ -819,6 +843,13 @@
     </button>
   </div>
 
+  <div id="floorStageCard" class="card hidden">
+    <h3 class="summary-heading">Floor Counts</h3>
+    <div id="floorStageMeta" class="summary-meta"></div>
+    <div id="floorStageList"></div>
+    <button id="floorVerifyStartBtn" type="button" class="success">Blind Verify &amp; Merge</button>
+  </div>
+
   <!-- Active Session Footer -->
   <div id="sessionCard" class="card hidden">
     <div id="sessionInfo" class="session-meta"></div>
@@ -832,6 +863,7 @@
     <div id="itemName" class="item-title"></div>
     <div id="itemCode" class="item-code"></div>
 
+    <div id="standardCountPanel">
     <label for="qtyInput">Counted Quantity</label>
     <input id="qtyInput" type="number" inputmode="decimal" step="any" min="0" placeholder="Enter physical count..." />
 
@@ -855,7 +887,37 @@
     </div>
 
     <button id="submitQtyBtn" type="button">Submit Count</button>
+    </div>
+
+    <div id="floorCountPanel" class="hidden">
+      <label for="floorLocation">Floor</label>
+      <select id="floorLocation">
+        <option value="downstairs">Downstairs</option>
+        <option value="upstairs">Upstairs</option>
+      </select>
+      <label for="sealedBoxes">Sealed Boxes</label>
+      <input id="sealedBoxes" type="number" inputmode="numeric" min="0" step="1" value="0" />
+      <label for="unitsPerBox">Units per Box</label>
+      <input id="unitsPerBox" type="number" inputmode="numeric" min="1" step="1" value="1" />
+      <label for="looseUnits">Loose Units</label>
+      <input id="looseUnits" type="number" inputmode="numeric" min="0" step="1" value="0" />
+      <div id="floorCalculatedTotal" class="floor-total">Total: 0 units</div>
+      <button id="stageFloorCountBtn" type="button">Stage Floor Count</button>
+    </div>
+
     <button id="cancelItemBtn" type="button" class="secondary">Cancel / Scan Another</button>
+  </div>
+
+  <div id="floorVerifyCard" class="card hidden">
+    <h3 class="summary-heading">Blind Verification</h3>
+    <div id="floorVerifyProgress" class="summary-meta"></div>
+    <div id="floorVerifyItem" class="item-title"></div>
+    <div id="floorVerifyCode" class="item-code"></div>
+    <p>Independently count the combined quantity across both floors. Staged counts are hidden.</p>
+    <label for="floorVerifyQty">Verified Total Units</label>
+    <input id="floorVerifyQty" type="number" inputmode="numeric" min="0" step="1" placeholder="Enter verified total..." />
+    <button id="floorVerifyBtn" type="button">Check &amp; Continue</button>
+    <button id="floorVerifyCancelBtn" type="button" class="secondary">Cancel Verification</button>
   </div>
 
   <!-- Step 3: End-of-Session Readjustment Summary -->
@@ -885,11 +947,21 @@
     </div>
   </div>
 
+  <div id="floorDuplicateModal" class="modal-bg hidden">
+    <div class="modal">
+      <h3>Count Already Staged</h3>
+      <p id="floorDuplicateMessage"></p>
+      <button id="floorDuplicateReplaceBtn" type="button">Replace Existing Count</button>
+      <button id="floorDuplicateAddBtn" type="button" class="secondary">Add to Existing Count</button>
+      <button id="floorDuplicateCancelBtn" type="button" class="secondary">Cancel</button>
+    </div>
+  </div>
+
   <!-- End Session Confirmation Pop-up -->
   <div id="endSessionModal" class="modal-bg hidden">
     <div class="modal">
       <h3>End This Session?</h3>
-      <p>This will compile your readjustment list and send the summary to the Managers Telegram group.</p>
+      <p>This will compile the readjustment list and save the session summary.</p>
       <button id="confirmEndBtn" type="button" class="success">Yes, End Session</button>
       <button id="cancelEndBtn" type="button" class="secondary">Keep Scanning</button>
     </div>
@@ -937,6 +1009,8 @@
     // =====================================================
 
     const SESSION_KEY = 'stock_activeSession_v1_' + storeKey;
+    const FLOOR_STAGING_KEY = 'stock_floorStaging_v1_' + storeKey;
+    const FLOOR_MODE_KEY = 'stock_floorMode_v1_' + storeKey;
 
     const tg = window.Telegram && window.Telegram.WebApp;
     if (tg) {
@@ -1003,6 +1077,32 @@
     const scheduleSection = document.getElementById('scheduleSection');
     const scheduleList = document.getElementById('scheduleList');
     const activeGroupChip = document.getElementById('activeGroupChip');
+    const floorModeToggle = document.getElementById('floorModeToggle');
+    const floorModeHint = document.getElementById('floorModeHint');
+    const floorStageCard = document.getElementById('floorStageCard');
+    const floorStageMeta = document.getElementById('floorStageMeta');
+    const floorStageList = document.getElementById('floorStageList');
+    const floorVerifyStartBtn = document.getElementById('floorVerifyStartBtn');
+    const standardCountPanel = document.getElementById('standardCountPanel');
+    const floorCountPanel = document.getElementById('floorCountPanel');
+    const floorLocationEl = document.getElementById('floorLocation');
+    const sealedBoxesEl = document.getElementById('sealedBoxes');
+    const unitsPerBoxEl = document.getElementById('unitsPerBox');
+    const looseUnitsEl = document.getElementById('looseUnits');
+    const floorCalculatedTotal = document.getElementById('floorCalculatedTotal');
+    const stageFloorCountBtn = document.getElementById('stageFloorCountBtn');
+    const floorVerifyCard = document.getElementById('floorVerifyCard');
+    const floorVerifyProgress = document.getElementById('floorVerifyProgress');
+    const floorVerifyItem = document.getElementById('floorVerifyItem');
+    const floorVerifyCode = document.getElementById('floorVerifyCode');
+    const floorVerifyQtyEl = document.getElementById('floorVerifyQty');
+    const floorVerifyBtn = document.getElementById('floorVerifyBtn');
+    const floorVerifyCancelBtn = document.getElementById('floorVerifyCancelBtn');
+    const floorDuplicateModal = document.getElementById('floorDuplicateModal');
+    const floorDuplicateMessage = document.getElementById('floorDuplicateMessage');
+    const floorDuplicateReplaceBtn = document.getElementById('floorDuplicateReplaceBtn');
+    const floorDuplicateAddBtn = document.getElementById('floorDuplicateAddBtn');
+    const floorDuplicateCancelBtn = document.getElementById('floorDuplicateCancelBtn');
 
     if (!tg || !tg.initData) openBrowserBtn.classList.add('hidden');
 
@@ -1074,9 +1174,97 @@
     let isBusy = false;
     let lastSummaryData = null;
     let currentProductGroup = queryGroup;
+    let floorStaging = loadFloorStaging();
+    let floorMode = false;
+    try {
+      floorMode = localStorage.getItem(FLOOR_MODE_KEY) === 'true';
+    } catch (_) {}
+    floorMode = floorMode || Object.keys(floorStaging.items).length > 0;
+    let pendingFloorStage = null;
+    let floorMergeQueue = [];
+    let floorMergeIndex = -1;
+    let floorMergeEntry = null;
+    let floorPersistenceFailed = false;
     let allStaffNames = [];
     let hardwareScanBuffer = '';
     let lastHardwareScanCharAt = 0;
+
+    function loadFloorStaging() {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(FLOOR_STAGING_KEY) || 'null');
+        if (!parsed || !parsed.items || typeof parsed.items !== 'object' || Array.isArray(parsed.items)) {
+          return { employeeName: '', branchName: '', items: {} };
+        }
+        const items = {};
+        Object.keys(parsed.items).forEach((key) => {
+          const item = parsed.items[key];
+          if (!item || typeof item !== 'object' || !item.barcode) return;
+          const floorCount = (value) =>
+            value === null || Number.isSafeInteger(value) && value >= 0 ? value : null;
+          const barcode = String(item.barcode).trim().toUpperCase();
+          items['barcode:' + barcode] = {
+            barcode: barcode,
+            productName: String(item.productName || barcode),
+            floors: {
+              downstairs: floorCount(item.floors && item.floors.downstairs),
+              upstairs: floorCount(item.floors && item.floors.upstairs)
+            }
+          };
+        });
+        return {
+          employeeName: String(parsed.employeeName || ''),
+          branchName: String(parsed.branchName || ''),
+          items: items
+        };
+      } catch (_) {
+        return { employeeName: '', branchName: '', items: {} };
+      }
+    }
+
+    function saveFloorStaging() {
+      try {
+        if (Object.keys(floorStaging.items).length === 0) {
+          localStorage.removeItem(FLOOR_STAGING_KEY);
+          floorStaging = { employeeName: '', branchName: '', items: {} };
+        } else {
+          localStorage.setItem(FLOOR_STAGING_KEY, JSON.stringify(floorStaging));
+        }
+        floorPersistenceFailed = false;
+      } catch (err) {
+        floorPersistenceFailed = true;
+        showStatus('Could not persist floor counts on this device: ' + err.message, 'err');
+      }
+      renderFloorStage();
+      renderSessionBar();
+      return !floorPersistenceFailed;
+    }
+
+    function selectBranchByName(name) {
+      if (!name) return;
+      let optionIndex = -1;
+      for (let i = 0; i < branchEl.options.length; i++) {
+        if (branchEl.options[i].text === name) {
+          optionIndex = i;
+          break;
+        }
+      }
+      if (optionIndex === -1) {
+        const option = document.createElement('option');
+        option.value = '';
+        option.textContent = name;
+        branchEl.appendChild(option);
+        optionIndex = branchEl.options.length - 1;
+      }
+      branchEl.selectedIndex = optionIndex;
+    }
+
+    if (Object.keys(floorStaging.items).length > 0) {
+      if (floorStaging.employeeName) empNameEl.value = floorStaging.employeeName;
+      selectBranchByName(floorStaging.branchName);
+      try {
+        localStorage.setItem(FLOOR_MODE_KEY, 'true');
+      } catch (_) {}
+    }
 
     function loadSession() {
       try {
@@ -1116,28 +1304,28 @@
     function renderSessionBar() {
       const session = loadSession();
       const count = session ? Object.keys(session.items).length : 0;
+      const stagedCount = Object.keys(floorStaging.items).length;
       const inScanView =
         !scanSection.classList.contains('hidden') &&
         countSection.classList.contains('hidden') &&
         summarySection.classList.contains('hidden');
 
-      branchEl.disabled = count > 0;
-      empNameEl.disabled = count > 0;
+      branchEl.disabled = count > 0 || stagedCount > 0;
+      empNameEl.disabled = count > 0 || stagedCount > 0;
 
       if (count > 0) {
         if (empNameEl.value !== session.employeeName) empNameEl.value = session.employeeName;
-        for (let i = 0; i < branchEl.options.length; i++) {
-          if (branchEl.options[i].text === session.branchName) {
-            branchEl.selectedIndex = i;
-            break;
-          }
-        }
+        selectBranchByName(session.branchName);
         sessionInfo.textContent =
           count + ' item(s) checked this session (Branch & name locked until session ends)';
         endSessionBtn.textContent = 'End Session (' + count + ' checked)';
         sessionCard.classList.toggle('hidden', !inScanView);
       } else {
         sessionCard.classList.add('hidden');
+        if (stagedCount > 0) {
+          if (floorStaging.employeeName) empNameEl.value = floorStaging.employeeName;
+          selectBranchByName(floorStaging.branchName);
+        }
       }
     }
 
@@ -1185,6 +1373,218 @@
       clearButton.setAttribute('aria-label', 'Clear product group');
       clearButton.addEventListener('click', () => setCurrentProductGroup(''));
       activeGroupChip.appendChild(clearButton);
+    }
+
+    function renderFloorStage() {
+      const items = Object.keys(floorStaging.items).map((key) => floorStaging.items[key]);
+      floorStageCard.classList.toggle('hidden', items.length === 0);
+      floorStageList.replaceChildren();
+      if (!items.length) return;
+
+      floorStageMeta.textContent =
+        items.length + ' item(s) staged for ' + floorStaging.employeeName + ' — ' + floorStaging.branchName;
+      items.sort((a, b) => String(a.productName).localeCompare(String(b.productName)));
+      items.forEach((item) => {
+        const row = document.createElement('div');
+        row.className = 'floor-item';
+        const title = document.createElement('strong');
+        title.textContent = item.productName || item.barcode;
+        const details = document.createElement('div');
+        details.className = 'floor-item-meta';
+        const downstairs = item.floors.downstairs;
+        const upstairs = item.floors.upstairs;
+        details.textContent =
+          'Code: ' + item.barcode + ' · Downstairs: ' + (downstairs === null ? 'Not staged' : downstairs) +
+          ' · Upstairs: ' + (upstairs === null ? 'Not staged' : upstairs) +
+          ' · Combined: ' + (downstairs === null || upstairs === null
+            ? 'Pending'
+            : Number(downstairs) + Number(upstairs));
+        row.appendChild(title);
+        row.appendChild(details);
+        floorStageList.appendChild(row);
+      });
+    }
+
+    function updateFloorTotal() {
+      const boxes = Number(sealedBoxesEl.value);
+      const unitsPerBox = Number(unitsPerBoxEl.value);
+      const looseUnits = Number(looseUnitsEl.value);
+      const valid = [boxes, unitsPerBox, looseUnits].every(Number.isSafeInteger) &&
+        boxes >= 0 && unitsPerBox > 0 && looseUnits >= 0;
+      const total = valid ? boxes * unitsPerBox + looseUnits : NaN;
+      floorCalculatedTotal.textContent = Number.isSafeInteger(total) && total >= 0
+        ? 'Total: ' + total + ' units'
+        : 'Enter valid whole-number quantities';
+      return total;
+    }
+
+    function updateFloorModeUI() {
+      floorModeToggle.textContent = floorMode
+        ? 'Disable Model A Floor Mode'
+        : 'Enable Model A Floor Mode';
+      floorModeToggle.setAttribute('aria-pressed', String(floorMode));
+      floorModeHint.classList.toggle('hidden', !floorMode);
+      standardCountPanel.classList.toggle('hidden', floorMode);
+      floorCountPanel.classList.toggle('hidden', !floorMode);
+    }
+
+    function finishFloorStage(addToExisting) {
+      if (!pendingFloorStage) return;
+      const pending = pendingFloorStage;
+      const item = floorStaging.items[pending.key] || {
+        barcode: pending.barcode,
+        productName: pending.productName,
+        floors: { downstairs: null, upstairs: null }
+      };
+      const existing = Number(item.floors[pending.floor] || 0);
+      const nextTotal = addToExisting ? existing + pending.total : pending.total;
+      if (!Number.isSafeInteger(nextTotal)) {
+        showStatus('The combined floor quantity is too large to save.', 'err');
+        return;
+      }
+      item.productName = pending.productName || item.productName;
+      item.barcode = pending.barcode;
+      item.floors[pending.floor] = nextTotal;
+      floorStaging.items[pending.key] = item;
+      if (!floorStaging.employeeName) {
+        floorStaging.employeeName = empNameEl.value.trim();
+        floorStaging.branchName = branchEl.options[branchEl.selectedIndex].text;
+      }
+      pendingFloorStage = null;
+      floorDuplicateModal.classList.add('hidden');
+      currentItem = null;
+      countSection.classList.add('hidden');
+      scanSection.classList.remove('hidden');
+      sealedBoxesEl.value = '0';
+      looseUnitsEl.value = '0';
+      floorLocationEl.value = 'downstairs';
+      updateFloorTotal();
+      if (saveFloorStaging()) {
+        showStatus(
+          'Count staged for ' + (pending.floor === 'downstairs' ? 'Downstairs' : 'Upstairs') + '.',
+          'ok'
+        );
+      }
+    }
+
+    function stageFloorCount() {
+      if (!currentItem) return;
+      const total = updateFloorTotal();
+      if (!Number.isSafeInteger(total) || total < 0) {
+        showStatus('Use whole numbers; boxes and loose units must be 0 or more, and units per box must be at least 1.', 'err');
+        return;
+      }
+      const barcode = String(currentItem.barcode || '').trim().toUpperCase();
+      const key = 'barcode:' + barcode;
+      const floor = floorLocationEl.value;
+      const existing = floorStaging.items[key];
+      pendingFloorStage = {
+        key: key,
+        barcode: barcode,
+        productName: currentItem.productName,
+        floor: floor,
+        total: total
+      };
+      if (existing && existing.floors[floor] !== null && existing.floors[floor] !== undefined) {
+        floorDuplicateMessage.textContent =
+          'A ' + (floor === 'downstairs' ? 'Downstairs' : 'Upstairs') +
+          ' count for ' + (currentItem.productName || barcode) +
+          ' is already staged. Replace it or add this quantity?';
+        floorDuplicateModal.classList.remove('hidden');
+        return;
+      }
+      finishFloorStage(false, false);
+    }
+
+    function showFloorVerification() {
+      const item = floorStaging.items[floorMergeQueue[floorMergeIndex]];
+      if (!item) {
+        showNextFloorVerification();
+        return;
+      }
+      floorMergeEntry = item;
+      scanSection.classList.add('hidden');
+      countSection.classList.add('hidden');
+      floorStageCard.classList.add('hidden');
+      floorVerifyCard.classList.remove('hidden');
+      floorVerifyProgress.textContent =
+        'Item ' + (floorMergeIndex + 1) + ' of ' + floorMergeQueue.length;
+      floorVerifyItem.textContent = item.productName || item.barcode;
+      floorVerifyCode.textContent = 'Code / Barcode: ' + item.barcode;
+      floorVerifyQtyEl.value = '';
+      hideStatus();
+      floorVerifyQtyEl.focus();
+    }
+
+    function showNextFloorVerification() {
+      floorMergeEntry = null;
+      for (let index = floorMergeIndex + 1; index < floorMergeQueue.length; index++) {
+        if (floorStaging.items[floorMergeQueue[index]]) {
+          floorMergeIndex = index;
+          showFloorVerification();
+          return;
+        }
+      }
+      floorMergeQueue = [];
+      floorMergeIndex = -1;
+      floorVerifyCard.classList.add('hidden');
+      scanSection.classList.remove('hidden');
+      renderFloorStage();
+      showStatus(
+        floorPersistenceFailed
+          ? 'Floor counts were merged, but this device could not clear the local staging cache. Reloading may show them again.'
+          : 'All staged floor counts were verified and merged into the stock session.',
+        floorPersistenceFailed ? 'err' : 'ok'
+      );
+    }
+
+    async function verifyFloorCount() {
+      if (isBusy || !floorMergeEntry) return;
+      const rawCount = floorVerifyQtyEl.value.trim();
+      const verifiedTotal = Number(rawCount);
+      if (!rawCount || !Number.isSafeInteger(verifiedTotal) || verifiedTotal < 0) {
+        showStatus('Enter a valid whole-number total (0 or more).', 'err');
+        floorVerifyQtyEl.focus();
+        return;
+      }
+      const stagedTotal =
+        Number(floorMergeEntry.floors.downstairs || 0) +
+        Number(floorMergeEntry.floors.upstairs || 0);
+      if (verifiedTotal !== stagedTotal) {
+        floorVerifyQtyEl.value = '';
+        showStatus('Verification does not match. Recount the combined quantity and try again.', 'err');
+        floorVerifyQtyEl.focus();
+        return;
+      }
+
+      setBusy(true);
+      showStatus('Checking item before merge...', 'warn');
+      try {
+        const res = await callBackend({
+          action: 'lookup',
+          barcode: floorMergeEntry.barcode,
+          outletId: branchEl.value ? Number(branchEl.value) : null
+        });
+        if (!res.ok) {
+          showStatus(res.error || 'Item not found; staged count was kept.', 'err');
+          return;
+        }
+        currentItem = res;
+        attemptNumber = 1;
+        attemptBadgeEl.textContent = 'Attempt #1';
+        itemNameEl.textContent = res.productName;
+        itemCodeEl.textContent = 'Code / Barcode: ' + res.barcode;
+        qtyInputEl.value = String(verifiedTotal);
+        floorVerifyCard.classList.add('hidden');
+        standardCountPanel.classList.remove('hidden');
+        floorCountPanel.classList.add('hidden');
+        countSection.classList.remove('hidden');
+        showStatus('Blind verification matched. Submit the merged total to save it.', 'ok');
+      } catch (err) {
+        showStatus('Connection failed: ' + err.message + '. Staged count was kept.', 'err');
+      } finally {
+        setBusy(false);
+      }
     }
 
     function renderTodaysSchedule(data) {
@@ -1918,6 +2318,11 @@
         itemNameEl.textContent = res.productName;
         itemCodeEl.textContent = 'Code / Barcode: ' + res.barcode;
         qtyInputEl.value = '';
+        sealedBoxesEl.value = '0';
+        looseUnitsEl.value = '0';
+        updateFloorTotal();
+        standardCountPanel.classList.toggle('hidden', floorMode);
+        floorCountPanel.classList.toggle('hidden', !floorMode);
         manualBarcodeEl.value = '';
 
         scanSection.classList.add('hidden');
@@ -1945,6 +2350,7 @@
       const branchName = branchEl.options[branchEl.selectedIndex].text;
       const empName = empNameEl.value.trim();
       let shouldAutoResume = false;
+      let continueFloorMerge = false;
       setBusy(true);
       showStatus(forceConfirm ? 'Saving confirmed variance...' : 'Checking stock...', 'warn');
 
@@ -1992,13 +2398,22 @@
         } else {
           showStatus('Variance saved for End Session list: ' + finishedName, 'warn');
         }
-        shouldAutoResume = autoScanNext;
+        if (floorMergeEntry) {
+          delete floorStaging.items['barcode:' + String(floorMergeEntry.barcode || '').trim().toUpperCase()];
+          floorMergeEntry = null;
+          saveFloorStaging();
+          continueFloorMerge = true;
+        } else {
+          shouldAutoResume = autoScanNext && !floorMode;
+        }
       } catch (err) {
         recountModal.classList.add('hidden');
         showStatus('Connection failed: ' + err.message, 'err');
       } finally {
         setBusy(false);
-        if (shouldAutoResume) {
+        if (continueFloorMerge) {
+          window.setTimeout(showNextFloorVerification, 0);
+        } else if (shouldAutoResume) {
           window.clearTimeout(autoResumeTimer);
           autoResumeTimer = window.setTimeout(() => {
             if (
@@ -2136,8 +2551,12 @@
     async function endSession() {
       const session = loadSession();
       if (!session || !session.startMs || isBusy) return;
-
       endModal.classList.add('hidden');
+      if (Object.keys(floorStaging.items).length > 0) {
+        showStatus('Blind Verify & Merge all staged floor counts before ending the session.', 'warn');
+        return;
+      }
+
       await stopCamera();
       setBusy(true);
       showStatus('Building readjustment list...', 'warn');
@@ -2257,6 +2676,63 @@
       if (e.key === 'Enter') lookupBarcode(manualBarcodeEl.value);
     });
 
+    floorModeToggle.addEventListener('click', () => {
+      if (isBusy || currentItem || floorMergeEntry) {
+        showStatus('Finish the current item before changing Floor Mode.', 'warn');
+        return;
+      }
+      const session = loadSession();
+      if (session && Object.keys(session.items).length > 0) {
+        showStatus('Floor Mode cannot be changed during an active stock session.', 'warn');
+        return;
+      }
+      if (floorMode && Object.keys(floorStaging.items).length > 0) {
+        showStatus('Verify and merge staged counts before disabling Floor Mode.', 'warn');
+        return;
+      }
+      floorMode = !floorMode;
+      localStorage.setItem(FLOOR_MODE_KEY, String(floorMode));
+      updateFloorModeUI();
+      hideStatus();
+    });
+    [sealedBoxesEl, unitsPerBoxEl, looseUnitsEl].forEach((input) => {
+      input.addEventListener('input', updateFloorTotal);
+    });
+    stageFloorCountBtn.addEventListener('click', stageFloorCount);
+    floorDuplicateReplaceBtn.addEventListener('click', () => finishFloorStage(false));
+    floorDuplicateAddBtn.addEventListener('click', () => finishFloorStage(true));
+    floorDuplicateCancelBtn.addEventListener('click', () => {
+      pendingFloorStage = null;
+      floorDuplicateModal.classList.add('hidden');
+    });
+    floorVerifyStartBtn.addEventListener('click', () => {
+      if (isBusy || !Object.keys(floorStaging.items).length) return;
+      const missingFloorCount = Object.keys(floorStaging.items).some((key) => {
+        const floors = floorStaging.items[key].floors;
+        return floors.downstairs === null || floors.upstairs === null;
+      });
+      if (missingFloorCount) {
+        showStatus('Stage a count for both Downstairs and Upstairs for every item before merging.', 'warn');
+        return;
+      }
+      floorMergeQueue = Object.keys(floorStaging.items).sort();
+      floorMergeIndex = -1;
+      showNextFloorVerification();
+    });
+    floorVerifyBtn.addEventListener('click', verifyFloorCount);
+    floorVerifyQtyEl.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') verifyFloorCount();
+    });
+    floorVerifyCancelBtn.addEventListener('click', () => {
+      floorMergeQueue = [];
+      floorMergeIndex = -1;
+      floorMergeEntry = null;
+      floorVerifyCard.classList.add('hidden');
+      scanSection.classList.remove('hidden');
+      renderFloorStage();
+      showStatus('Verification cancelled. Staged floor counts are unchanged.', 'warn');
+    });
+
     submitQtyBtn.addEventListener('click', () => submitCount(false));
     qtyInputEl.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') submitCount(false);
@@ -2272,6 +2748,10 @@
       currentItem = null;
       recountModal.classList.add('hidden');
       countSection.classList.add('hidden');
+      if (floorMergeEntry) {
+        showFloorVerification();
+        return;
+      }
       scanSection.classList.remove('hidden');
       qtyInputEl.blur();
       if (document.activeElement && typeof document.activeElement.blur === 'function') {
@@ -2312,6 +2792,9 @@
 
     renderSessionBar();
     renderStaffChips();
+    updateFloorModeUI();
+    updateFloorTotal();
+    renderFloorStage();
     setCurrentProductGroup(queryGroup);
     loadTodaysSchedule();
   </script>
